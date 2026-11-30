@@ -72,6 +72,18 @@ pub const SYSTEM_LOW: Duration = Duration::from_secs(10);
 /// can't seek exactly.
 pub const KEY_STEP: f64 = 10.0;
 
+/// A listing action's rows, as read ([`Action::Listing`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Listed {
+    pub id: &'static str,
+    /// What it was run with (its mode).
+    pub args: Vec<String>,
+    /// Its rows, or why there aren't any.
+    pub rows: std::result::Result<Vec<crate::actions::Row>, String>,
+    /// What they are ("NetTV apps").
+    pub what: &'static str,
+}
+
 /// A user request, handled by one of the lanes (see [`route`]).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -141,6 +153,12 @@ pub enum Action {
     WatchList(bool),
     /// Read the app in front's list ([`crate::provider::Player::list`]).
     LoadList,
+    /// Run listing action `id` ([`crate::actions::Run::List`]) with `args`
+    /// (its mode, no filter words): all its rows, for a front end to filter.
+    Listing {
+        id: &'static str,
+        args: Vec<String>,
+    },
     /// Choose an item from it; its list is read again after.
     ListGo(crate::more::Go),
     /// Lists likely to be opened next (a browsed list's folder above, the
@@ -209,6 +227,8 @@ pub enum Msg {
     Info((u32, i64), std::result::Result<Option<String>, String>),
     /// The app in front's list (None: it isn't showing one), or why not.
     List(std::result::Result<Option<crate::provider::ContextList>, String>),
+    /// A listing action's rows (see [`Action::Listing`]).
+    Listing(Listed),
     /// The panels this TV has (`crate::panel`), by id.
     Panels(Vec<&'static str>),
     /// Pairing: the TV is showing a PIN; ask for it.

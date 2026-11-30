@@ -8,6 +8,7 @@
 pub mod actions;
 pub mod ask;
 pub mod builtin;
+pub mod config;
 pub mod crypto;
 pub mod devtools;
 pub mod dotenv;
@@ -35,8 +36,10 @@ pub mod preview;
 pub mod provider;
 pub mod readings;
 pub mod registry;
+pub mod signal;
 pub mod store;
 pub mod tv;
+pub mod tvlogs;
 pub mod watch;
 pub mod ws;
 

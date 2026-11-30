@@ -1,9 +1,8 @@
 ---
 source: crates/tveee-tui/src/snapshots.rs
-assertion_line: 364
 expression: s
 ---
-┌ tveee ui - 192.168.1.19 ───────────────────────── player ┐
+┌ tveee ui - 192.168.1.19 ─────────────────── ●●● ─ player ┐
 │[F]ree memory │ [:] commands                              │
 │what     Watching live TV                                 │
 │title    This is BBC Three                                │

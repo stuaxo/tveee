@@ -48,6 +48,8 @@ serde_json = { version = "1", default-features = false, features = ["std"] }
 # answers as structs (#[derive(Deserialize)]): compile-time only; serde_json
 # uses serde already
 serde = { version = "1", default-features = false, features = ["std", "derive"] }
+# the config files (~/.config/tveee/*.toml): options, pairings, favourites
+toml = "0.8"
 ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
 # the ui's preview panel: pictures in the terminal (sixel, kitty, iTerm2, or
 # unicode half-blocks), and JPEG decoding for YouTube's storyboard frames

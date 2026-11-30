@@ -129,6 +129,10 @@ impl Tv {
     /// `adb connect` (whose error, e.g. the TV being off, is the one returned)
     /// and run it again.
     fn run(&self, args: &[&str]) -> Result<Output> {
+        crate::signal::exchange(|| self.run_recorded(args))
+    }
+
+    fn run_recorded(&self, args: &[&str]) -> Result<Output> {
         // answered from a recording (`crate::mock`), or recorded
         let what: Vec<&str> = std::iter::once("adb").chain(args.iter().copied()).collect();
         if let Some(answer) = crate::mock::replay(&what) {
@@ -145,8 +149,12 @@ impl Tv {
         let mut out = go()?;
         if !out.status.success() && not_connected(&clean(&out.stderr)) {
             crate::tlog!("adb {}: not connected, connecting", loggable(args));
-            self.reconnect()?;
+            crate::signal::retried();
+            self.reconnect().inspect_err(|_| crate::signal::lost())?;
             out = go()?;
+            if !out.status.success() && not_connected(&clean(&out.stderr)) {
+                crate::signal::lost();
+            }
         }
         let result = check(args, out);
         crate::tlog!(
@@ -274,6 +282,21 @@ impl Tv {
             .arg(cmd)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(adb_err)
+    }
+
+    /// `adb <args>` left running, its output to read as it comes (`logcat`);
+    /// kill the child to stop it.
+    pub fn stream_adb(&self, args: &[&str]) -> Result<std::process::Child> {
+        self.ready()?;
+        Proc::new(adb_program())
+            .arg("-s")
+            .arg(self.serial())
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .spawn()
             .map_err(adb_err)

@@ -1,9 +1,8 @@
 ---
 source: crates/tveee-tui/src/snapshots.rs
-assertion_line: 103
 expression: "screen(&mut app(standby()), DESKTOP)"
 ---
-┌ tveee ui - 192.168.1.19 ───────────────────────────────────────────────────────────────────────────────────── player ┐
+┌ tveee ui - 192.168.1.19 ─────────────────────────────────────────────────────────────────────────────── ●●● ─ player ┐
 │[F]ree memory │ [:] commands                                                                                          │
 │what     In standby                                                                                                   │
 │press w to wake the TV                                                                                                │

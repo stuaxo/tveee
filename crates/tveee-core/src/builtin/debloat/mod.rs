@@ -511,14 +511,24 @@ pub fn plan(p: &Profile, tv: &Tvstate, sel: &Selection, dir: Direction) -> Vec<S
     out
 }
 
-/// `ns key value` lines.
+/// The settings as they were: a table per namespace (`[global]`), each
+/// setting's value as it was (`"null"`: unset). A file that isn't TOML has
+/// none.
+type Originals = std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>;
+
+/// The settings file's (namespace, key, value)s.
 pub fn parse_originals(text: &str) -> Vec<(String, String, String)> {
-    text.lines()
-        .filter_map(|l| {
-            let mut f = l.split_whitespace();
-            Some((f.next()?.to_string(), f.next()?.to_string(), f.next()?.to_string()))
-        })
-        .collect()
+    let f: Originals = crate::config::parse(text).unwrap_or_default();
+    f.into_iter().flat_map(|(ns, keys)| keys.into_iter().map(move |(k, v)| (ns.clone(), k, v))).collect()
+}
+
+/// `originals` as a settings file, after `# header`.
+pub fn render_originals(header: &str, originals: &[(String, String, String)]) -> String {
+    let mut f = Originals::new();
+    for (ns, k, v) in originals {
+        f.entry(ns.clone()).or_default().insert(k.clone(), v.clone());
+    }
+    crate::config::render(header, &f).unwrap_or_default()
 }
 
 /// `~/.config/tveee` (or the platform's equivalent).
@@ -528,7 +538,7 @@ fn config_dir() -> Option<PathBuf> {
 }
 
 fn originals_file(ip: &str) -> Option<PathBuf> {
-    Some(config_dir()?.join(format!("debloat-settings-{ip}.txt")))
+    Some(config_dir()?.join(format!("debloat-settings-{ip}.toml")))
 }
 
 /// Print a plan grouped by tag; returns how many steps change something.
@@ -752,7 +762,7 @@ fn run(c: &Ctx, dir: Option<Direction>, o: &Opts) -> Result<()> {
         if let Some(dir) = f.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(f, known.iter().map(|(n, k, v)| format!("{n} {k} {v}\n")).collect::<String>())?;
+        std::fs::write(f, render_originals(&format!("Android settings on {} as they were before tveee debloat changed them", tv.ip), &known))?;
     }
 
     let mut failures = 0;
@@ -1004,8 +1014,16 @@ mod tests {
 
     #[test]
     fn reads_recorded_originals() {
-        // the old script's settings-backup.txt has the same format
-        let t = "global window_animation_scale 0.0\nglobal animator_duration_scale 1.0\n";
-        assert_eq!(parse_originals(t)[1], ("global".into(), "animator_duration_scale".into(), "1.0".into()));
+        let known = vec![
+            ("global".to_string(), "window_animation_scale".to_string(), "0.0".to_string()),
+            ("global".to_string(), "animator_duration_scale".to_string(), "1.0".to_string()),
+            ("secure".to_string(), "x".to_string(), "null".to_string()),
+        ];
+        let text = render_originals("test", &known);
+        assert!(text.contains("[global]") && text.contains("window_animation_scale = \"0.0\""), "{text}");
+        let read = parse_originals(&text);
+        assert_eq!(read.len(), 3);
+        assert!(read.contains(&("global".into(), "animator_duration_scale".into(), "1.0".into())));
+        assert!(parse_originals("global window_animation_scale 0.0").is_empty());
     }
 }

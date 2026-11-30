@@ -6,12 +6,13 @@
 //! WebView be debugged), read its log, and install or take off wrapper APKs.
 
 use super::NETTV_BROWSER;
-use tveee_core::actions::ActionDescriptor;
+use tveee_core::actions::{ActionDescriptor, Listing, Row};
 use tveee_core::builtin::open::sh_quote;
 use tveee_core::devtools;
 use tveee_core::error::{Error, Result, failed, usage};
 use tveee_core::provider::{Outcome, Playing};
 use tveee_core::tv::Tv;
+use tveee_core::tvlogs::LogFilter;
 
 /// What every NetTV wrapper package's name starts with.
 pub const WRAPPER_PREFIX: &str = "org.droidtv.nettvapp";
@@ -99,15 +100,13 @@ pub fn lines(found: &[&Wrapper]) -> String {
         .join("\n")
 }
 
-/// `tveee nettv-apps [words]`.
-fn apps_cmd(tv: &Tv, args: &[String]) -> Result<String> {
-    let q = args.join(" ");
+/// `tveee nettv-apps [words]`: every wrapper, the words filtering them
+/// (by name, package or APK path).
+fn apps_listing(tv: &Tv, args: &[String]) -> Result<Listing> {
     let all = packages(tv, "", WRAPPER_PREFIX)?;
-    let found = matching(&all, &q);
-    if found.is_empty() {
-        return Ok(if q.is_empty() { "no NetTV apps on the TV".into() } else { format!("no NetTV apps match \"{q}\"") });
-    }
-    Ok(lines(&found))
+    let text = lines(&all.iter().collect::<Vec<_>>());
+    let rows = text.lines().zip(&all).map(|(line, w)| Row::new(line, &w.path)).collect();
+    Ok(Listing { rows, words: args.join(" "), what: "NetTV apps", ..Default::default() })
 }
 
 // --- opening a link ----------------------------------------------------------
@@ -259,42 +258,44 @@ fn eval_cmd(tv: &Tv, args: &[String]) -> Result<String> {
 
 // --- the log -----------------------------------------------------------------
 
-/// Words that mark a NetTV line in logcat (any case).
-const LOG_WORDS: &[&str] = &["nettvbrowser", "droidtv.nettvapp", "chromium", "webview", "zeasn", "console"];
+/// NetTV's lines in the TV's log: from the browser's processes, or naming
+/// it, a wrapper, Chromium or WebView (words in lower case).
+pub const LOG_FILTER: LogFilter = LogFilter {
+    name: "NetTV",
+    packages: &[NETTV_BROWSER],
+    words: &["nettvbrowser", "droidtv.nettvapp", "chromium", "webview", "zeasn", "console"],
+    command: Some("philips.nettv_log"),
+};
 
-/// The process id of a `logcat -v time` line: `11-28 10:00:00.000 D/tag( 1234): ...`.
-pub fn log_pid(line: &str) -> Option<&str> {
-    let open = line.find('(')?;
-    let close = open + line[open..].find("):")?;
-    Some(line[open + 1..close].trim()).filter(|p| p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty())
+/// NetTV's filter, for the UI's log view.
+pub fn log_filters() -> Vec<LogFilter> {
+    vec![LOG_FILTER]
 }
 
-/// The last `max` lines of a `logcat -v time` dump that are NetTV's (from
-/// the browser's processes, or naming it, a wrapper, Chromium or WebView)
-/// and have every word of `filter` (any case).
+/// The last `max` lines of a `logcat -v time` dump that are NetTV's (see
+/// [`LOG_FILTER`]; `pids`: the browser's processes) and have every word of
+/// `filter` (any case).
 pub fn nettv_lines<'a>(log: &'a str, pids: &[&str], filter: &str, max: usize) -> Vec<&'a str> {
     let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
-    let hits: Vec<&str> = log
-        .lines()
-        .filter(|l| {
-            let lower = l.to_lowercase();
-            let ours = log_pid(l).is_some_and(|p| pids.contains(&p)) || LOG_WORDS.iter().any(|w| lower.contains(w));
-            ours && words.iter().all(|w| lower.contains(w.as_str()))
-        })
-        .collect();
+    let pids = vec![(NETTV_BROWSER.to_string(), pids.iter().map(ToString::to_string).collect())];
+    let hits: Vec<&str> = log.lines().filter(|l| LOG_FILTER.keeps(l, &pids) && words.iter().all(|w| l.to_lowercase().contains(w.as_str()))).collect();
     hits[hits.len().saturating_sub(max)..].to_vec()
 }
 
-/// `tveee nettv-log [words]`.
-fn log_cmd(tv: &Tv, args: &[String]) -> Result<String> {
+/// The last `max` NetTV lines of the TV's log with every word of `filter`.
+fn read_log(tv: &Tv, filter: &str, max: usize) -> Result<Vec<String>> {
     let pids = tv.shell(&["pidof", NETTV_BROWSER]).unwrap_or_default();
     let pids: Vec<&str> = pids.split_whitespace().collect();
     let log = tv.adb(&["logcat", "-d", "-v", "time"])?;
-    let found = nettv_lines(&log, &pids, &args.join(" "), 200);
-    if found.is_empty() {
-        return Ok("no NetTV lines in the TV's log".into());
-    }
-    Ok(found.join("\n"))
+    Ok(nettv_lines(&log, &pids, filter, max).into_iter().map(str::to_string).collect())
+}
+
+/// `tveee nettv-log [words]`: the NetTV lines of the TV's log, the words
+/// filtering them, the last 200 printed. (The ui's log view shows them as
+/// they come, its NetTV tab.)
+fn log_listing(tv: &Tv, args: &[String]) -> Result<Listing> {
+    let rows = read_log(tv, "", usize::MAX)?.into_iter().map(|l| Row::new(l, "")).collect();
+    Ok(Listing { rows, words: args.join(" "), what: "NetTV lines in the TV's log", last: 200, ..Default::default() })
 }
 
 // --- installing and uninstalling wrappers ------------------------------------
@@ -438,7 +439,7 @@ pub fn actions() -> Vec<ActionDescriptor> {
     use ActionDescriptor as A;
     let cat = super::CAT;
     vec![
-        A::new("philips.nettv_apps", cat, "philips: list NetTV apps", |cx, a| apps_cmd(cx.tv, a).map(Into::into))
+        A::listing("philips.nettv_apps", cat, "philips: list NetTV apps", |cx, a| apps_listing(cx.tv, a))
             .cli("nettv-apps", "[words]", "list the NetTV apps (web app wrappers) on the TV")
             .long(
                 "Lists the NetTV wrapper packages (org.droidtv.nettvapp...): each opens one\n\
@@ -447,8 +448,7 @@ pub fn actions() -> Vec<ActionDescriptor> {
                  (only those can be uninstalled). Words narrow it down.",
             )
             .words(&["web", "wrapper", "homebrew"])
-            .args("[words]")
-            .text("NetTV apps (words, or nothing for all):", "iplayer"),
+            .args("[words]"),
         A::new("philips.nettv_open", cat, "philips: open URL in NetTV", |cx, a| open_cmd(cx.tv, a).map(Into::into))
             .cli("nettv-open", "<url>", "open a web page in the NetTV browser")
             .long(
@@ -490,7 +490,7 @@ pub fn actions() -> Vec<ActionDescriptor> {
             .words(&["javascript", "devtools", "debug", "console"])
             .args("<javascript>")
             .text("JavaScript to evaluate in NetTV:", "location.href"),
-        A::new("philips.nettv_log", cat, "philips: read NetTV logcat", |cx, a| log_cmd(cx.tv, a).map(Into::into))
+        A::listing("philips.nettv_log", cat, "philips: read NetTV logcat", |cx, a| log_listing(cx.tv, a))
             .cli("nettv-log", "[words]", "the NetTV browser's recent log lines")
             .long(
                 "The last 200 lines of the TV's log (logcat) from the NetTV browser's\n\
@@ -498,8 +498,7 @@ pub fn actions() -> Vec<ActionDescriptor> {
                  console messages among them). Words keep only the lines with all of them.",
             )
             .words(&["logcat", "console", "debug"])
-            .args("[words]")
-            .text("NetTV log (words, or nothing for all):", "console"),
+            .args("[words]"),
         A::new("philips.nettv_install", cat, "philips: install NetTV wrapper APK", |cx, a| install_cmd(cx.tv, a).map(Into::into))
             .cli("nettv-install", "<file.apk>", "install a NetTV app's wrapper APK from this computer")
             .long(
@@ -602,8 +601,6 @@ package:/system/app/NetTvApp1814/NetTvApp1814.apk=org.droidtv.nettvapp1814
         assert_eq!(nettv_lines(log, &["4242"], "CONSOLE hello", 200).len(), 1);
         assert_eq!(nettv_lines(log, &[], "", 200).len(), 3);
         assert_eq!(nettv_lines(log, &["4242"], "", 2), all[2..]);
-        assert_eq!(log_pid("11-28 10:00:00.000 I/chromium( 4242): x"), Some("4242"));
-        assert_eq!(log_pid("--------- beginning of main"), None);
     }
 
     #[test]

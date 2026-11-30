@@ -1,9 +1,8 @@
 ---
 source: crates/tveee-tui/src/snapshots.rs
-assertion_line: 421
 expression: s
 ---
-┌ tveee ui - 192.168.1.19 ───────────────────────────────────────────────────────────────────────────────────── player ┐
+┌ tveee ui - 192.168.1.19 ─────────────────────────────────────────────────────────────────────────────── ●●● ─ player ┐
 │load 4.82▲ │ 310 MB [F]ree │ [:] commands                                                                             │
 │what     Paused in Kodi                                                ┌ system - i hides, I pauses ─────────────────┐│
 │title    Episode 3 (Off-Road)                                          │power    Awake                               ││
@@ -12,22 +11,22 @@ expression: s
 │do        t  list   /  search                                          │1342 MB                                      ││
 │                                                                       │                                             ││
 │volume   ━━━━━━━━━━━━━━━━┃─────────────────────── 24/60                │last 0s                                      ││
-│                  ┌ options ──────────────────────────────────────────────────────────────────────┐                  ││
-│                  │ Options   Plugins                                                             │                  ││
-│                  │                                                                               │──────────────────┘│
-│                  │ vendor                                                                        │                   │
-│                  │ [x] philips               Philips TV features via the JointSpace API  (auto)  │                   │
-│                  │ [x] kodi                  Kodi: what it's playing, exact seeking              │                   │
-│                  │ [ ] youtube               the YouTube app: what's on, search  (auto)          │                   │
-│                  │                                                                               │                   │
-│                  │ built in (always on)                                                          │                   │
-│                  │ [x] apps                  launching and managing Android apps                 │                   │
-│                  │ [x] media                 playback keys, volume and mute                      │                   │
-│                  │ [x] power                 sleep, wake, reboot, shutdown                       │                   │
-│                  │                                                                               │                   │
-│                  │space toggles  a: auto (found on the TV)  tab: options                         │                   │
-│                  │changes apply at once (auto: from the next start)                              │                   │
-│                  └───────────────────────────────────────────────────────────────────────────────┘                   │
+┌ options ─────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ Options   Plugins                                                                                                    │
+│                                                                                                                      │
+│ vendor                                                                                                               │
+│ [x] philips               Philips TV features via the JointSpace API  (auto)                                         │
+│ [x] kodi                  Kodi: what it's playing, exact seeking                                                     │
+│ [ ] youtube               the YouTube app: what's on, search  (auto)                                                 │
+│                                                                                                                      │
+│ built in (always on)                                                                                                 │
+│ [x] apps                  launching and managing Android apps                                                        │
+│ [x] media                 playback keys, volume and mute                                                             │
+│ [x] power                 sleep, wake, reboot, shutdown                                                              │
+│                                                                                                                      │
+│space toggles  a: auto (found on the TV)  tab: options                                                                │
+│changes apply at once (auto: from the next start)                                                                     │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │

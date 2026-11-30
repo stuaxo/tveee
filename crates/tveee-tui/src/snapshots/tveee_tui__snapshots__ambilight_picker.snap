@@ -1,9 +1,8 @@
 ---
 source: crates/tveee-tui/src/snapshots.rs
-assertion_line: 884
 expression: s
 ---
-┌ tveee ui - 192.168.1.19 ───────────────────────────────────────────────────────────────────────────────────── player ┐
+┌ tveee ui - 192.168.1.19 ─────────────────────────────────────────────────────────────────────────────── ●●● ─ player ┐
 │load 4.82▲ │ 310 MB [F]ree │ [l] panel │ [:] commands                                                                 │
 │what     Paused in Kodi                                                ┌ panel: ←→ change, ⏎ colour, esc done ───────┐│
 │title    Episode 3 (Off-Road)                                          │control  the TV                              ││

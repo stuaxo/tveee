@@ -30,6 +30,7 @@ mod keymap;
 pub mod keys;
 mod launcher;
 mod links;
+mod listing;
 mod listnav;
 mod logview;
 mod overlays;
@@ -71,6 +72,8 @@ struct App {
     list: ctxlist::ListPane,
     /// The log pop-up's own state.
     log: logview::LogView,
+    /// The listing pop-up's own state (its filter).
+    listing: listing::ListingView,
     /// The options dialog's own state.
     options: overlays::OptionsView,
     ip: String,
@@ -109,6 +112,9 @@ struct App {
     picker: Option<ratatui_image::picker::Picker>,
     /// Something asked to quit (the palette's ui: quit).
     quit: bool,
+    /// How well messages get through to the TV (the meter, top right), as
+    /// of this frame; tests set their own.
+    signal: tveee_core::signal::Signal,
 }
 
 /// An action under way waits this long for its next step: each change on
@@ -252,6 +258,7 @@ fn event_loop(term: &mut DefaultTerminal, app: &mut App, events: &Receiver<CoreE
         }
         // what was asked for may have changed it at once (a star, loading)
         app.st = app.engine.state();
+        app.signal = tveee_core::signal::now();
         if app.quit {
             return Ok(());
         }
@@ -338,6 +345,8 @@ fn event_loop(term: &mut DefaultTerminal, app: &mut App, events: &Receiver<CoreE
                     }
                 } else if let Overlay::Choose { id, sel } = app.overlay {
                     app.choose_key(id, sel, k.code, actions);
+                } else if let Overlay::Listing { id, mode, sel } = app.overlay {
+                    app.listing_key(id, mode, sel, k.code, k.modifiers, actions);
                 } else if let Overlay::Palette(sel) = app.overlay {
                     app.palette_key(sel, k.code, k.modifiers, actions);
                 } else if let Overlay::Prompt(id) = app.overlay
@@ -348,8 +357,15 @@ fn event_loop(term: &mut DefaultTerminal, app: &mut App, events: &Receiver<CoreE
                     let _ = id;
                     app.apply(Input::Do(step), actions);
                 } else if let Overlay::Prompt(id) = app.overlay {
+                    let it = tveee_core::actions::find(&app.actions, id);
+                    let optional = it.is_some_and(ActionDescriptor::args_optional);
                     let mut text = std::mem::take(&mut app.prompt);
-                    let (next, action) = prompt_key(id, k.code, k.modifiers, &mut text);
+                    let (next, action) = prompt_key(id, optional, k.code, k.modifiers, &mut text);
+                    // ⏎ with nothing typed, and it needs something: say what
+                    if k.code == KeyCode::Enter && action.is_none() && next == Overlay::Prompt(id) {
+                        let what = it.map_or("", |a| a.args).trim_matches(['<', '>']);
+                        app.note = if what.is_empty() { "type something first (esc cancels)".into() } else { format!("type the {what} first (esc cancels)") };
+                    }
                     app.prompt = text;
                     app.apply_overlay(next, action, actions);
                 } else if let Overlay::Apps { tab, sel } = app.overlay {
@@ -422,6 +438,8 @@ fn ui(c: &Ctx, args: &[String]) -> Result<()> {
         let _paste = BracketedPaste::on();
         event_loop(term, &mut app, &engine.events)
     });
+    // logcat stops with tveee
+    app.log.stream = None;
     engine.stop();
     Ok(result?)
 }
@@ -491,6 +509,7 @@ impl App {
             bars: Default::default(),
             list: Default::default(),
             log: Default::default(),
+            listing: Default::default(),
             options: Default::default(),
             frozen: None,
             opts: None,
@@ -501,6 +520,7 @@ impl App {
             settle,
             picker: None,
             quit: false,
+            signal: Default::default(),
         }
     }
 }
@@ -890,18 +910,23 @@ impl App {
         match (b.of, self.overlay) {
             (drawing::Bar::Help, Overlay::Help(_)) => self.overlay = Overlay::Help(top),
             (drawing::Bar::Log, Overlay::Logs { at, from }) => {
-                let (first, lines) = tveee_core::log::recent_numbered();
-                let last = (first + lines.len()).saturating_sub(1);
-                let top = first + top;
+                let view = self.log_shown().view;
+                let Some(last) = view.len().checked_sub(1) else { return };
+                let top = top.min(last);
                 // the highlight kept in what's shown (stops following the newest)
-                let cur = at.unwrap_or(last).clamp(top, (top + room).saturating_sub(1).min(last));
-                self.log.top = Some(top);
-                self.overlay = Overlay::Logs { at: Some(cur), from };
+                let cur = at.map_or(last, |a| logview::place(&view, a)).clamp(top, (top + room).saturating_sub(1).min(last));
+                self.log.top = Some(view[top].0);
+                self.overlay = Overlay::Logs { at: Some(view[cur].0), from };
             }
             (drawing::Bar::List, Overlay::List { .. }) => {
                 if let Some(i) = middle(&self.bars.rows) {
                     self.overlay = Overlay::List { sel: i };
                 }
+            }
+            (drawing::Bar::Listing, Overlay::Listing { id, mode, sel }) => {
+                // the highlight kept in what's shown
+                let sel = sel.clamp(top, (top + room).saturating_sub(1));
+                self.overlay = Overlay::Listing { id, mode, sel };
             }
             (drawing::Bar::Options, Overlay::Options(_)) => {
                 if let Some(i) = middle(&self.bars.rows) {
@@ -923,6 +948,8 @@ impl App {
     fn click(&mut self, x: u16, y: u16, actions: &Handle) -> bool {
         let hit = self.hit_at(x, y);
         match (self.overlay, hit) {
+            // the top bar's logging toggle, whatever's open (unless over it)
+            (_, Some(Hit::Logging)) => self.toggle_logging(),
             // a button on the now-playing card: as if chosen from the menu
             (Overlay::None, Some(Hit::Chip(i))) => {
                 let (next, action) = pick(&self.menu, i);
@@ -983,8 +1010,13 @@ impl App {
             (Overlay::Prompt(_) | Overlay::Search(_) | Overlay::Palette(_), Some(Hit::Popup)) => {}
             // the log: a click inside does nothing, outside closes it
             (Overlay::Logs { .. }, Some(Hit::LogLine(n))) => self.log_click(n, false),
+            (Overlay::Logs { .. }, Some(Hit::LogTab(i))) => self.log_tab(i),
+            (Overlay::Logs { at, from }, Some(Hit::LogFollow)) => self.logs_key(at, from, KeyCode::Char('f'), KeyModifiers::NONE),
             (Overlay::Logs { .. }, Some(Hit::Popup)) => {}
             (Overlay::Logs { .. }, _) => self.overlay = Overlay::None,
+            (Overlay::Listing { id, mode, .. }, Some(Hit::ListingRow(i))) => self.overlay = Overlay::Listing { id, mode, sel: i },
+            (Overlay::Listing { .. }, Some(Hit::Popup)) => {}
+            (Overlay::Listing { .. }, _) => self.overlay = Overlay::None,
             (Overlay::SaveLog, Some(Hit::Popup)) => {}
             (Overlay::SaveLog, _) => self.overlay = self.log.back.take().unwrap_or(Overlay::None),
             // a click elsewhere closes the pop-up (cancelling a confirmation)
@@ -1070,6 +1102,13 @@ impl App {
                 self.overlay = next;
             }
             Overlay::Options(i) => self.options_key(i, if up { KeyCode::Up } else { KeyCode::Down }),
+            Overlay::Listing { id, mode, sel } => {
+                for _ in 0..3 {
+                    let Overlay::Listing { sel, .. } = self.overlay else { break };
+                    self.listing_key(id, mode, sel, if up { KeyCode::Up } else { KeyCode::Down }, KeyModifiers::NONE, actions);
+                }
+                let _ = sel;
+            }
             Overlay::Guide { tab, at } => self.guide_key(tab, at, if up { KeyCode::Up } else { KeyCode::Down }, KeyModifiers::NONE, actions),
             Overlay::List { sel } => self.list_key(sel, if up { KeyCode::Up } else { KeyCode::Down }, KeyModifiers::NONE, actions),
             Overlay::None => {

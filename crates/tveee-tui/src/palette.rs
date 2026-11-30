@@ -174,8 +174,14 @@ impl App {
     pub(super) fn palette_wanted(&self, code: KeyCode, mods: KeyModifiers) -> bool {
         let typing = matches!(
             self.overlay,
-            Overlay::Search(_) | Overlay::Prompt(_) | Overlay::Pin | Overlay::Guide { .. } | Overlay::AmbiColour { .. } | Overlay::SaveLog
-        );
+            Overlay::Search(_)
+                | Overlay::Prompt(_)
+                | Overlay::Pin
+                | Overlay::Guide { .. }
+                | Overlay::AmbiColour { .. }
+                | Overlay::SaveLog
+                | Overlay::Listing { .. }
+        ) || (matches!(self.overlay, Overlay::Logs { .. }) && self.log.typing);
         let open = !matches!(self.overlay, Overlay::None | Overlay::Palette(_));
         open && match code {
             KeyCode::Char('p') => mods.contains(KeyModifiers::CONTROL),
@@ -246,11 +252,17 @@ impl App {
                     }
                     self.palette_closed();
                 }
+                // a listing a log tab shows (NetTV's logcat): that, live
+                Some(&Item::Action(i)) if self.log_tab_for(self.actions[i].id).is_some() => {
+                    let tab = self.log_tab_for(self.actions[i].id).unwrap_or(0);
+                    self.open_log_on(tab);
+                    self.palette_closed();
+                }
                 Some(&Item::Action(i)) => {
                     let (next, action) = choose(&self.actions[i]);
                     self.apply_overlay(next, action, actions);
                     // run, and nothing new opened: back to what was under
-                    if !matches!(self.overlay, Overlay::Prompt(_) | Overlay::Confirm { .. }) {
+                    if !matches!(self.overlay, Overlay::Prompt(_) | Overlay::Confirm { .. } | Overlay::Listing { .. }) {
                         self.palette_closed();
                     }
                 }

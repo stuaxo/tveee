@@ -98,10 +98,85 @@ pub type Do = fn(&Cx, &[String]) -> Result<Output>;
 /// streams output, runs scrcpy, ...).
 pub type Terminal = fn(&Ctx, &[String]) -> Result<()>;
 
+/// Lists things (a listing action, [`ActionDescriptor::listing`]): every
+/// row, whatever words it's given; it keeps those it takes itself (Kodi's
+/// `available`) and says which are left to filter by.
+pub type List = fn(&Cx, &[String]) -> Result<Listing>;
+
+/// What a listing action gives: all its rows, and the words to filter them
+/// by. The command line prints the rows the words keep ([`Listing::text`]);
+/// an interactive front end shows them all and filters as you type, with
+/// the same rule ([`Row::matches`]).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Listing {
+    pub rows: Vec<Row>,
+    /// The words given that filter (not those it took itself).
+    pub words: String,
+    /// What the rows are, for "no NetTV apps", "no NetTV apps match ...".
+    pub what: &'static str,
+    /// Printed after the rows on the command line (what to do next).
+    pub footer: String,
+    /// The command line prints only the last this many rows kept (a log's
+    /// newest); 0: all.
+    pub last: usize,
+}
+
+/// A row of a listing: what's shown, and more that's searched but not
+/// shown (an APK's path, the whole of a description).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Row {
+    pub text: String,
+    pub more: String,
+}
+
+impl Row {
+    pub fn new(text: impl Into<String>, more: impl Into<String>) -> Row {
+        Row { text: text.into(), more: more.into() }
+    }
+
+    /// Whether it has every word of `words` (any case), shown or not.
+    pub fn matches(&self, words: &str) -> bool {
+        words_match(&self.text, words) || words_match(&format!("{} {}", self.text, self.more), words)
+    }
+}
+
+impl Listing {
+    /// The rows `words` keeps.
+    pub fn kept(&self) -> Vec<&Row> {
+        self.rows.iter().filter(|r| r.matches(&self.words)).collect()
+    }
+
+    /// What the command line prints: the rows kept, a line each, or that
+    /// there are none.
+    pub fn text(&self) -> String {
+        let mut kept = self.kept();
+        if self.last > 0 {
+            kept.drain(..kept.len().saturating_sub(self.last));
+        }
+        match (kept.is_empty(), self.words.trim()) {
+            (true, "") => format!("no {}", self.what),
+            (true, w) => format!("no {} match \"{w}\"", self.what),
+            (false, _) => {
+                let rows = kept.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n");
+                if self.footer.is_empty() { rows } else { format!("{rows}\n{}", self.footer) }
+            }
+        }
+    }
+}
+
+/// Whether `line` has every word of `words` (any case): how a listing's
+/// rows, and the log view's lines, are filtered.
+pub fn words_match(line: &str, words: &str) -> bool {
+    let lower = line.to_lowercase();
+    words.split_whitespace().all(|w| lower.contains(&w.to_lowercase()))
+}
+
 #[derive(Clone, Copy)]
 pub enum Run {
     Do(Do),
     Terminal(Terminal),
+    /// Lists things, its words filtering them (see [`Listing`]).
+    List(List),
     /// Something the interactive remote does itself (opens its guide, shows
     /// its log, ...): listed with the rest, run only there.
     Ui,
@@ -117,9 +192,14 @@ impl Run {
         match self {
             Run::Terminal(f) => f(c, &args),
             Run::Ui => crate::error::failed("that's done in the interactive remote ('tveee ui')"),
-            Run::Do(f) => {
+            Run::Do(_) | Run::List(_) => {
                 let (say, args) = say_flags(&args, std::env::var("TVEEE_QUIET").ok().as_deref());
-                let result = f(&Cx { tv: &c.tv, front }, &args);
+                let cx = Cx { tv: &c.tv, front };
+                let result = match self {
+                    Run::List(f) => f(&cx, &args).map(|l| Output { text: l.text() }),
+                    Run::Do(f) => f(&cx, &args),
+                    Run::Terminal(_) | Run::Ui => unreachable!("matched above"),
+                };
                 if let Some(line) = said(say, &result) {
                     println!("{line}");
                 }
@@ -196,6 +276,8 @@ pub struct ActionDescriptor {
     /// a link, "standby" for sleep. Its command-line name and aliases count
     /// too.
     pub words: &'static [&'static str],
+    /// A listing's lists (see [`ActionDescriptor::modes`]); empty: one.
+    pub modes: &'static [&'static str],
     pub run: Run,
 }
 
@@ -213,8 +295,23 @@ impl ActionDescriptor {
             media: None,
             fronts: None,
             words: &[],
+            modes: &[],
             run: Run::Do(run),
         }
+    }
+
+    /// An action that lists things, its words filtering them ([`List`]).
+    pub const fn listing(id: &'static str, category: &'static str, title: &'static str, list: List) -> Self {
+        let mut a = Self::new(id, category, title, |_, _| Ok(Output { text: String::new() }));
+        a.run = Run::List(list);
+        a
+    }
+
+    /// The lists a listing action can show (its first word picks one; the
+    /// first is what it shows with none): a front end's tabs.
+    pub const fn modes(mut self, modes: &'static [&'static str]) -> Self {
+        self.modes = modes;
+        self
     }
 
     /// A command-line action that prints for itself (see [`Terminal`]).
@@ -231,6 +328,7 @@ impl ActionDescriptor {
             media: None,
             fronts: None,
             words: &[],
+            modes: &[],
             run: Run::Terminal(run),
         }
     }
@@ -246,7 +344,7 @@ impl ActionDescriptor {
     /// Whether an interactive front end's palette lists it: it runs there
     /// (not one that prints for itself on the command line).
     pub fn in_palette(&self) -> bool {
-        matches!(self.run, Run::Do(_) | Run::Ui)
+        matches!(self.run, Run::Do(_) | Run::List(_) | Run::Ui)
     }
 
     /// More words a palette finds it by (see [`ActionDescriptor::words`]).
@@ -324,6 +422,12 @@ impl ActionDescriptor {
         self
     }
 
+    /// Whether it can run with no arguments: its usage starts optional
+    /// (`[words]`). A text prompt then runs it with nothing typed.
+    pub fn args_optional(&self) -> bool {
+        self.args.starts_with('[')
+    }
+
     pub const fn key(mut self, key: char) -> Self {
         self.key = Some(key);
         self
@@ -367,6 +471,7 @@ impl ActionDescriptor {
     pub fn run(&self, tv: &Tv, args: &[String]) -> Result<Output> {
         match self.run {
             Run::Do(f) => f(&Cx { tv, front: true }, args),
+            Run::List(f) => f(&Cx { tv, front: true }, args).map(|l| Output { text: l.text() }),
             Run::Terminal(_) => crate::error::failed(format!("{} only runs from the command line", self.title)),
             Run::Ui => crate::error::failed(format!("{} is done in the interactive remote itself", self.title)),
         }
@@ -413,6 +518,29 @@ pub fn suggest(actions: &[ActionDescriptor], id: &str) -> Option<&'static str> {
         .filter(|(d, n)| crate::registry::close_enough(id, n, *d))
         .min_by_key(|(d, _)| *d)
         .map(|(_, n)| n)
+}
+
+#[cfg(test)]
+mod listing_tests {
+    use super::*;
+
+    #[test]
+    fn listings_filter_by_every_word_shown_or_not() {
+        let l = |words: &str| Listing {
+            rows: vec![Row::new("Arte  org.droidtv.nettvapp1814", "/data/app/arte.apk"), Row::new("iPlayer  org.droidtv.nettvapp4340", "")],
+            words: words.into(),
+            what: "NetTV apps",
+            ..Default::default()
+        };
+        assert_eq!(l("").text(), "Arte  org.droidtv.nettvapp1814\niPlayer  org.droidtv.nettvapp4340");
+        assert_eq!(l("IPLAYER").text(), "iPlayer  org.droidtv.nettvapp4340");
+        // matched by what isn't shown too
+        assert_eq!(l("arte.apk").kept().len(), 1);
+        assert_eq!(l("netflix").text(), "no NetTV apps match \"netflix\"");
+        assert_eq!(Listing { what: "NetTV apps", ..Default::default() }.text(), "no NetTV apps");
+        // a log: the newest of those kept
+        assert_eq!(Listing { last: 1, ..l("org") }.text(), "iPlayer  org.droidtv.nettvapp4340");
+    }
 }
 
 #[cfg(test)]
