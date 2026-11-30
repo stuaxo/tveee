@@ -104,21 +104,25 @@ pub fn lines(found: &[&Addon]) -> String {
 }
 
 /// `tveee kodi-addons [installed|available] [words]`.
-pub fn list_cmd(tv: &Tv, args: &[String]) -> Result<String> {
+/// `tveee kodi-addons [installed|available] [words]`: the add-ons of that
+/// list (installed first), the words filtering them (by name, id or the
+/// whole of what it says it is).
+pub fn listing(tv: &Tv, args: &[String]) -> Result<tveee_core::actions::Listing> {
     let (installed, rest) = match args.first().map(String::as_str) {
         Some("available") => (false, &args[1..]),
         Some("installed") => (true, &args[1..]),
         _ => (true, args),
     };
-    let q = rest.join(" ");
     let all = list(tv, installed)?;
-    let found = matching(&all, &q);
-    let which = if installed { "installed" } else { "to install" };
-    if found.is_empty() {
-        return Ok(if q.is_empty() { format!("no Kodi add-ons {which}") } else { format!("no Kodi add-ons {which} match \"{q}\"") });
-    }
-    let more = if installed { "\n(tveee kodi-addons available [words]: the ones you can install)" } else { "\n(tveee kodi-install <name>: install one)" };
-    Ok(format!("{}{more}", lines(&found)))
+    let text = lines(&all.iter().collect::<Vec<_>>());
+    let rows = text.lines().zip(&all).map(|(line, a)| tveee_core::actions::Row::new(line, &a.summary)).collect();
+    Ok(tveee_core::actions::Listing {
+        rows,
+        words: rest.join(" "),
+        what: if installed { "Kodi add-ons installed" } else { "Kodi add-ons to install" },
+        footer: (if installed { "(tveee kodi-addons available [words]: the ones you can install)" } else { "(tveee kodi-install <name>: install one)" }).into(),
+        last: 0,
+    })
 }
 
 /// Which window Kodi shows, and the label of what's focused in it.

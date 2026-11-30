@@ -47,7 +47,7 @@ impl<T: 'static> Default for Registry<T> {
 }
 
 /// Install what the enabled plugins (by `states`, alongside `all`) bring:
-/// their apps, providers, pairings, panels, namers and actions. At the
+/// their apps, providers, pairings, panels, namers, log filters and actions. At the
 /// start, and again when one is turned on or off (it applies at once).
 /// Returns their actions.
 pub fn install_enabled(all: &[Plugin], states: &[PluginState]) -> Vec<ActionDescriptor> {
@@ -57,6 +57,7 @@ pub fn install_enabled(all: &[Plugin], states: &[PluginState]) -> Vec<ActionDesc
     crate::pairing::install(on().flat_map(|p| (p.pairings)()).collect());
     crate::panel::install(on().flat_map(|p| (p.panels)()).collect());
     crate::nowplaying::install_namers(on().flat_map(|p| (p.namers)()).collect());
+    crate::tvlogs::install(on().flat_map(|p| (p.log_filters)()).collect());
     let actions: Vec<ActionDescriptor> = on().flat_map(|p| (p.actions)()).collect();
     crate::actions::install(actions.clone());
     actions
@@ -85,6 +86,8 @@ pub struct Plugin {
     pub namers: fn() -> Vec<crate::nowplaying::Namer>,
     /// Its part of `tveee diagnose` (while it's enabled).
     pub diagnose: fn(&Tv) -> Vec<Finding>,
+    /// Filters it offers onto the TV's log in the UI's log view (NetTV's lines).
+    pub log_filters: fn() -> Vec<crate::tvlogs::LogFilter>,
 }
 
 /// A line of `tveee diagnose`: ok (Some(true)), a problem (Some(false)), or
@@ -124,6 +127,7 @@ impl Plugin {
             panels: Vec::new,
             namers: Vec::new,
             diagnose: no_findings,
+            log_filters: Vec::new,
         }
     }
 
@@ -139,6 +143,7 @@ impl Plugin {
             panels: Vec::new,
             namers: Vec::new,
             diagnose: no_findings,
+            log_filters: Vec::new,
         }
     }
 
@@ -163,6 +168,12 @@ impl Plugin {
     /// Name what these host packages show while the plugin is enabled.
     pub fn with_namers(mut self, namers: fn() -> Vec<crate::nowplaying::Namer>) -> Self {
         self.namers = namers;
+        self
+    }
+
+    /// Offer these filters onto the TV's log while the plugin is enabled.
+    pub fn with_log_filters(mut self, filters: fn() -> Vec<crate::tvlogs::LogFilter>) -> Self {
+        self.log_filters = filters;
         self
     }
 

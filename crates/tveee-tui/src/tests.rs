@@ -370,20 +370,27 @@ fn typing_a_link() {
     let none = KeyModifiers::NONE;
     let mut t = String::new();
     for c in "youtu.be/x".chars() {
-        assert_eq!(prompt_key("apps.open_link", KeyCode::Char(c), none, &mut t), (Overlay::Prompt("apps.open_link"), None));
+        assert_eq!(prompt_key("apps.open_link", false, KeyCode::Char(c), none, &mut t), (Overlay::Prompt("apps.open_link"), None));
     }
-    assert_eq!(prompt_key("apps.open_link", KeyCode::Backspace, none, &mut t), (Overlay::Prompt("apps.open_link"), None));
+    assert_eq!(prompt_key("apps.open_link", false, KeyCode::Backspace, none, &mut t), (Overlay::Prompt("apps.open_link"), None));
     assert_eq!(t, "youtu.be/");
-    assert_eq!(prompt_key("apps.open_link", KeyCode::Char('u'), KeyModifiers::CONTROL, &mut t), (Overlay::Prompt("apps.open_link"), None));
+    assert_eq!(prompt_key("apps.open_link", false, KeyCode::Char('u'), KeyModifiers::CONTROL, &mut t), (Overlay::Prompt("apps.open_link"), None));
     assert_eq!(t, "");
     // Enter on nothing stays put; with text it runs the item
-    assert_eq!(prompt_key("apps.open_link", KeyCode::Enter, none, &mut t), (Overlay::Prompt("apps.open_link"), None));
+    assert_eq!(prompt_key("apps.open_link", false, KeyCode::Enter, none, &mut t), (Overlay::Prompt("apps.open_link"), None));
     t.push_str("  vlc http://h/f.mkv ");
     assert_eq!(
-        prompt_key("apps.open_link", KeyCode::Enter, none, &mut t),
+        prompt_key("apps.open_link", false, KeyCode::Enter, none, &mut t),
         (Overlay::None, Some(Action::Run { id: "apps.open_link", args: vec!["vlc http://h/f.mkv".into()] }))
     );
-    assert_eq!(prompt_key("apps.open_link", KeyCode::Esc, none, &mut t), (Overlay::None, None));
+    assert_eq!(prompt_key("apps.open_link", false, KeyCode::Esc, none, &mut t), (Overlay::None, None));
+    // nothing typed: runs with no arguments when they're optional ([words])
+    let mut empty = String::new();
+    assert_eq!(
+        prompt_key("philips.nettv_apps", true, KeyCode::Enter, none, &mut empty),
+        (Overlay::None, Some(Action::Run { id: "philips.nettv_apps", args: Vec::new() }))
+    );
+    assert_eq!(prompt_key("philips.nettv_open", false, KeyCode::Enter, none, &mut empty), (Overlay::Prompt("philips.nettv_open"), None));
     assert_eq!(paste_text("https://youtu.be/x\r\n"), "https://youtu.be/x");
     assert_eq!(paste_text("vlc\thttp://h/f.mkv"), "vlc http://h/f.mkv");
 }

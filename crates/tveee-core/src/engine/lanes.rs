@@ -27,6 +27,7 @@ pub fn lane(a: &Action) -> Lane {
         Action::Key(_) | Action::Text(_) => Lane::Keys,
         Action::LoadGuide
         | Action::LoadList
+        | Action::Listing { .. }
         | Action::CheckRunning
         | Action::WatchPanel(..)
         | Action::PreviewPanel(_)
@@ -829,6 +830,7 @@ impl Actor {
             | Action::Text(_)
             | Action::LoadGuide
             | Action::LoadList
+            | Action::Listing { .. }
             | Action::CheckRunning
             | Action::PrefetchInfo
             | Action::ListAhead(_)
@@ -838,6 +840,19 @@ impl Actor {
             | Action::WatchList(_) => String::new(),
         })
     }
+}
+
+/// Run listing action `id` with `args`: all its rows (or why not).
+pub fn listing(tv: &Tv, id: &'static str, args: Vec<String>) -> Listed {
+    let found = crate::actions::installed().and_then(|all| crate::actions::find(all, id));
+    let (rows, what) = match found.map(|a| a.run) {
+        Some(crate::actions::Run::List(f)) => match f(&crate::actions::Cx { tv, front: true }, &args) {
+            Ok(l) => (Ok(l.rows), l.what),
+            Err(e) => (Err(e.to_string()), ""),
+        },
+        _ => (Err(format!("no list '{id}' here")), ""),
+    };
+    Listed { id, args, rows, what }
 }
 
 /// The app in front's list, if its player has one and is showing it.
@@ -862,6 +877,9 @@ pub fn reads(shared: &Shared, actions: &Receiver<Action>, tx: &Sender<Msg>) {
                 }
                 Action::LoadList => {
                     let _ = tx.send(Msg::List(read_list(shared, tv)));
+                }
+                Action::Listing { id, args } => {
+                    let _ = tx.send(Msg::Listing(listing(tv, id, args)));
                 }
                 // the launcher is open: its apps can't wait for a lull
                 Action::CheckRunning => std::thread::scope(|sc| {

@@ -569,11 +569,8 @@ impl App {
             }
         };
         // as wide as it can be, so it doesn't change width as it scrolls
-        if let Some(first) = text.first_mut() {
-            let w = first.width();
-            first.spans.push(Span::raw(" ".repeat(total.saturating_sub(w))));
-        }
-        let r = popup_titled(f, &title, &right, text, Color::Magenta);
+        let hint = SizeHint { width: u16::try_from(total).unwrap_or(u16::MAX), height: 0 };
+        let r = popup_sized(f, &title, &right, text, 0, Color::Magenta, hint);
         let bar = bar.and_then(|(line, shown, total, start)| {
             let y = r.y + 1 + u16::try_from(line).unwrap_or(0);
             scrollbar(f, Bar::List, r.right().saturating_sub(1), y, u16::try_from(shown).unwrap_or(0), total, start)

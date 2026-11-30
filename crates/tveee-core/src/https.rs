@@ -73,6 +73,10 @@ const RETRY_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 /// Make the request; returns (status, body). A refused connection is retried
 /// for a while (see `RETRY_FOR`).
 pub fn request(r: &Request) -> Result<(u16, String)> {
+    crate::signal::exchange(|| request_recorded(r))
+}
+
+fn request_recorded(r: &Request) -> Result<(u16, String)> {
     // answered from a recording (`crate::mock`), or recorded
     let what = ["https", crate::mock::url_key(r.url), r.body.unwrap_or("")];
     if let Some(answer) = crate::mock::replay(&what) {
@@ -144,7 +148,11 @@ fn request_once(r: &Request) -> std::result::Result<(u16, String), Fail> {
             // (refused), 28 timed out
             Err(match out.status.code() {
                 Some(7) => Refused(Error::io(doing, std::io::Error::new(std::io::ErrorKind::ConnectionRefused, said))),
-                Some(28) => Other(Error::io(doing, std::io::Error::new(std::io::ErrorKind::TimedOut, said))),
+                Some(28) => {
+                    // timed out: the TV's there, but nothing got through
+                    crate::signal::lost();
+                    Other(Error::io(doing, std::io::Error::new(std::io::ErrorKind::TimedOut, said)))
+                }
                 _ => Other(failed::<()>(format!("{doing}: {said}")).unwrap_err()),
             })
         }

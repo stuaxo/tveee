@@ -1,17 +1,17 @@
 ---
 source: crates/tveee-tui/src/snapshots.rs
-assertion_line: 317
 expression: s
 ---
-┌ tveee ui - 192.168.1.19 ───────────────────────────────────────────────────────────────────────────────────── remote ┐
+┌ tveee ui - 192.168.1.19 ─────────────────────────────────────────────────────────────────────────────── ●●● ─ remote ┐
 │load 4.82▲ │ 310 MB [F]ree │ [:] commands                                                                             │
 │what     Paused in Kodi                                                ┌ remote - click, or type ────────────────────┐│
 │title    Episode 3 (Off-Road)                                          │          ↑           back    ⏯              ││
 │progress ━━━━━━━━━━━━━━━━━━━━┃─────────────── 27:56 / 48:47 (57%)      │   ←     ok      →    home   vol+            ││
 │audio    AAC-LC  AAC                                                   │          ↓            del   vol-            ││
-│do        t  list   /  search                                          └─────────────────────────────────────────────┘│
-│                                                                       ┌ system - i hides, I pauses ─────────────────┐│
-│volume   ━━━━━━━━━━━━━━━━┃─────────────────────── 24/60                │power    Awake   up 3h 40m                   ││
+│do        t  list   /  search                                          │   F5     F6     F7     F8                   ││
+│                                                                       └─────────────────────────────────────────────┘│
+│volume   ━━━━━━━━━━━━━━━━┃─────────────────────── 24/60                ┌ system - i hides, I pauses ─────────────────┐│
+│                                                                       │power    Awake   up 3h 40m                   ││
 │                                                                       │app      [player] org.xbmc.kodi              ││
 │                                                                       │memory   1032/1342 MB used, 310 MB free      ││
 │                                                                       │1342 MB  ▁  ▁  ▂ ▁▂ ▁▂ ▁  ▁  ▁  ▁  ▂ ▁▂ ▁▂ ▁ ││
@@ -22,7 +22,6 @@ expression: s
 │                                                                       │adopted  ┃───── 37.6/698.3 GB, 660.7 GB free ││
 │                                                                       │load     4.82 3.10 2.40                      ││
 │                                                                       └─────────────────────────────────────────────┘│
-│                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │

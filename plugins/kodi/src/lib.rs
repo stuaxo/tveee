@@ -1119,7 +1119,7 @@ pub fn actions() -> Vec<ActionDescriptor> {
         A::new("kodi.notify", "kodi", "kodi: show a notification", |cx, a| notify(cx.tv, &words(a, "a message")?).map(Into::into))
             .args("<text>")
             .text("Show in Kodi:", "a line of text"),
-        A::new("kodi.addons", "kodi", "kodi: list add-ons", |cx, a| addons::list_cmd(cx.tv, a).map(Into::into))
+        A::listing("kodi.addons", "kodi", "kodi: list add-ons", |cx, a| addons::listing(cx.tv, a))
             .cli("kodi-addons", "[installed|available] [words]", "list Kodi's add-ons, or those you can install")
             .long(
                 "Lists Kodi's plugins (video, music, pictures and programs add-ons):\n\
@@ -1133,7 +1133,7 @@ pub fn actions() -> Vec<ActionDescriptor> {
                  <name> installs it.",
             )
             .args("[installed|available] [words]")
-            .text("Kodi add-ons (available, or words):", "available radio"),
+            .modes(&["installed", "available"]),
         A::new("kodi.addon", "kodi", "kodi: open an add-on's page", |cx, a| addons::page_cmd(cx.tv, &words(a, "an add-on's name")?).map(Into::into))
             .cli("kodi-addon", "<name or id>", "open a Kodi add-on's page (installed or not)")
             .args("<name or id>")

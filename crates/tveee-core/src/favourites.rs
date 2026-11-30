@@ -28,35 +28,44 @@ pub struct Store {
     pub want: BTreeMap<u32, (bool, i64)>,
 }
 
+/// The favourites file: when they were read, the channels, and changes
+/// waiting (by channel).
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+struct File {
+    #[serde(default)]
+    read_at: i64,
+    #[serde(default)]
+    favourites: Vec<u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    waiting: BTreeMap<String, Waiting>,
+}
+
+/// A change waiting to go to the TV.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Waiting {
+    favourite: bool,
+    at: i64,
+}
+
 impl Store {
-    /// `seen <time>`, then a `tv <id>` line per favourite, a `want <id> <0|1> <time>` per pending change.
+    /// A favourites file (a file that isn't TOML: nothing kept).
     pub fn parse(text: &str) -> Store {
-        let mut s = Store::default();
-        for l in text.lines() {
-            let f: Vec<&str> = l.split_whitespace().collect();
-            match f.as_slice() {
-                ["seen", t] => s.seen_at = t.parse().unwrap_or(0),
-                ["tv", id] => s.seen.extend(id.parse::<u32>().ok()),
-                ["want", id, on, t] => {
-                    if let (Ok(id), Ok(t)) = (id.parse(), t.parse()) {
-                        s.want.insert(id, (*on == "1", t));
-                    }
-                }
-                _ => {}
-            }
+        let f: File = crate::config::parse(text).unwrap_or_default();
+        Store {
+            seen_at: f.read_at,
+            seen: f.favourites.into_iter().collect(),
+            want: f.waiting.into_iter().filter_map(|(id, w)| Some((id.parse().ok()?, (w.favourite, w.at)))).collect(),
         }
-        s
     }
 
     pub fn render(&self, header: &str) -> String {
-        let mut out = format!("# {header}\nseen {}\n", self.seen_at);
-        for id in &self.seen {
-            out.push_str(&format!("tv {id}\n"));
-        }
-        for (id, (on, t)) in &self.want {
-            out.push_str(&format!("want {id} {} {t}\n", u8::from(*on)));
-        }
-        out
+        let f = File {
+            read_at: self.seen_at,
+            favourites: self.seen.iter().copied().collect(),
+            waiting: self.want.iter().map(|(id, (on, at))| (id.to_string(), Waiting { favourite: *on, at: *at })).collect(),
+        };
+        crate::config::render(header, &f).unwrap_or_default()
     }
 }
 
@@ -120,7 +129,7 @@ impl Sync {
 }
 
 fn file(provider: &str, ip: &str) -> Option<std::path::PathBuf> {
-    Some(crate::dotenv::config_dir()?.join("favourites").join(format!("{provider}-{ip}.txt")))
+    crate::config::path(&format!("favourites/{provider}-{ip}.toml"))
 }
 
 pub fn load(provider: &str, ip: &str) -> Store {
@@ -243,7 +252,9 @@ mod tests {
     #[test]
     fn store_round_trips() {
         let s = Store { seen_at: 100, seen: set_of(&[143, 159]), want: BTreeMap::from([(158, (true, 120)), (143, (false, 130))]) };
-        assert_eq!(Store::parse(&s.render("test")), s);
+        let text = s.render("test");
+        assert_eq!(Store::parse(&text), s);
+        assert!(text.contains("favourites = [143, 159]") && text.contains("[waiting.158]"), "{text}");
         assert_eq!(Store::parse(""), Store::default());
     }
 

@@ -27,6 +27,13 @@ pub enum Overlay {
         id: &'static str,
         yes: bool,
     },
+    /// Listing action `id`'s rows (`Run::List`): list `mode` of its
+    /// modes, row `sel` (of those the filter keeps) highlighted.
+    Listing {
+        id: &'static str,
+        mode: usize,
+        sel: usize,
+    },
     /// Picking one of action `id`'s choices (`Params::Choice`), `sel`
     /// highlighted.
     Choose {
@@ -116,7 +123,7 @@ pub fn search_key(at: usize, code: KeyCode, mods: KeyModifiers, text: &mut Strin
             }
             _ => (Overlay::Search(at), None),
         },
-        _ => match prompt_key("", code, mods, text) {
+        _ => match prompt_key("", false, code, mods, text) {
             (Overlay::None, _) => (Overlay::None, None),
             _ => (Overlay::Search(at), None),
         },
@@ -140,14 +147,16 @@ pub fn prompt_step(id: &str, code: KeyCode) -> Option<Action> {
 
 /// Its keys are listed in keys.rs, "a box asking for text": they're handled here, not
 /// from that table, so change the rows with this.
-pub fn prompt_key(id: &'static str, code: KeyCode, mods: KeyModifiers, text: &mut String) -> (Overlay, Option<Action>) {
+pub fn prompt_key(id: &'static str, optional: bool, code: KeyCode, mods: KeyModifiers, text: &mut String) -> (Overlay, Option<Action>) {
     let here = Overlay::Prompt(id);
     match code {
         KeyCode::Esc => (Overlay::None, None),
-        KeyCode::Enter => {
-            let t = text.trim().to_string();
-            if t.is_empty() { (here, None) } else { (Overlay::None, Some(Action::Run { id, args: vec![t] })) }
-        }
+        // nothing typed: run with no arguments if it takes none (`[words]`)
+        KeyCode::Enter => match text.trim() {
+            "" if optional => (Overlay::None, Some(Action::Run { id, args: Vec::new() })),
+            "" => (here, None),
+            t => (Overlay::None, Some(Action::Run { id, args: vec![t.to_string()] })),
+        },
         KeyCode::Backspace => {
             text.pop();
             (here, None)
@@ -211,6 +220,8 @@ pub fn overlay_key(overlay: Overlay, code: KeyCode, items: &[ActionDescriptor]) 
         Overlay::Choose { id, sel } => (Overlay::Choose { id, sel }, None),
         // handled by App::logs_key / save_log_key
         Overlay::Logs { at, from } => (Overlay::Logs { at, from }, None),
+        // handled by the listing itself (`App::listing_key`)
+        Overlay::Listing { id, mode, sel } => (Overlay::Listing { id, mode, sel }, None),
         Overlay::SaveLog => (Overlay::SaveLog, None),
         Overlay::Search(i) => (Overlay::Search(i), None),
         Overlay::AppActions { tab, sel, at } => (Overlay::AppActions { tab, sel, at }, None),
@@ -255,7 +266,10 @@ pub fn needs_input(a: &ActionDescriptor) -> bool {
 /// What choosing an action does: ask for what it needs, ask first if it's
 /// risky, or run it.
 pub fn choose(a: &ActionDescriptor) -> (Overlay, Option<Action>) {
-    if let Params::Choice(_) = a.params {
+    if let tveee_core::actions::Run::List(_) = a.run {
+        // all its rows, filtered as you type
+        (Overlay::Listing { id: a.id, mode: 0, sel: 0 }, Some(Action::Listing { id: a.id, args: super::listing::listing_args(a, 0) }))
+    } else if let Params::Choice(_) = a.params {
         (Overlay::Choose { id: a.id, sel: 0 }, None)
     } else if needs_input(a) {
         (Overlay::Prompt(a.id), None)
@@ -605,6 +619,7 @@ impl App {
             Overlay::Palette(sel) => self.draw_palette(f, sel),
             Overlay::Choose { id, sel } => self.draw_choose(f, id, sel),
             Overlay::Logs { at, from } => self.draw_logs(f, at, from),
+            Overlay::Listing { id, mode, sel } => self.draw_listing(f, id, mode, sel),
             Overlay::SaveLog => self.draw_save_log(f),
             // changed in the panel itself (its cursor): nothing over it
             Overlay::Ambilight { .. } => {}
@@ -637,8 +652,11 @@ impl App {
             (" keys - any key closes ", String::new())
         };
         let total = lines.len();
-        let text: Vec<Line> = help_styled(&lines).into_iter().skip(top).take(room).collect();
-        let r = popup_titled(f, title, &right, text, Color::DarkGray);
+        let all = help_styled(&lines);
+        // sized for every line, not the ones in view: it doesn't shrink as it scrolls
+        let hint = SizeHint::of(&all);
+        let text: Vec<Line> = all.into_iter().skip(top).take(room).collect();
+        let r = popup_sized(f, title, &right, text, 0, Color::DarkGray, hint);
         let bar = scrollbar(f, Bar::Help, r.right().saturating_sub(1), r.y + 1, r.height.saturating_sub(2), total, top);
         self.hits.push((r, Hit::Popup));
         self.hits.extend(bar.map(|b| (b.area, Hit::Scrollbar(b))));
@@ -721,9 +739,46 @@ impl App {
         let head = vec![Line::from(tabs), Line::default()];
         // the rows between the tabs and the keys (they scroll), and which
         // body line each choosable row is on
+        let (body, at, foot) = self.options_tab(self.options.plugins, sel);
+        // sized for the bigger tab: switching doesn't shrink it
+        let hint = [false, true]
+            .into_iter()
+            .map(|plugins| {
+                let (b, _, ft) = self.options_tab(plugins, usize::MAX);
+                SizeHint::of(head.iter().chain(&b).chain(&ft))
+            })
+            .fold(SizeHint::default(), SizeHint::max);
+        // what fits: the tabs and keys stay; the rows scroll to keep the
+        // chosen one in view
+        let room = usize::from(f.area().height.saturating_sub(2)).saturating_sub(head.len() + foot.len()).max(3);
+        let sel_line = at.get(sel).copied().unwrap_or(0);
+        let start = sel_line.saturating_sub(room / 2).min(body.len().saturating_sub(room));
+        let total = body.len();
+        let shown = total.min(room);
+        let foot_len = foot.len();
+        let mut text = head.clone();
+        text.extend(body.into_iter().skip(start).take(room));
+        text.extend(foot);
+        let r = popup_sized(f, " options ", "", text, foot_len, Color::Blue, hint);
+        let top = r.y + 1 + u16::try_from(head.len()).unwrap_or(0);
+        let bar = scrollbar(f, Bar::Options, r.right().saturating_sub(1), top, u16::try_from(shown).unwrap_or(0), total, start);
+        // which choosable row each body line is (a dragged scrollbar picks by line)
+        self.bars.rows = (0..total).map(|l| at.iter().position(|a| *a == l)).collect();
+        // the rows in view, clickable where they are
+        let rows: Vec<(usize, usize)> =
+            at.iter().enumerate().filter(|(_, l)| (start..start + room).contains(*l)).map(|(i, l)| (i, head.len() + l - start)).collect();
+        self.option_hits(r, &rows);
+        self.hits.extend(bar.map(|b| (b.area, Hit::Scrollbar(b))));
+    }
+
+    /// The options dialog's rows for a tab (`plugins`: the plugins tab),
+    /// with row `sel` highlighted: the lines that scroll, which of them each
+    /// choosable row is, and the keys under them.
+    fn options_tab(&self, plugins: bool, sel: usize) -> (Vec<Line<'static>>, Vec<usize>, Vec<Line<'static>>) {
+        let dim = Style::new().fg(Color::DarkGray);
         let mut body: Vec<Line> = Vec::new();
         let mut at: Vec<usize> = Vec::new();
-        let foot: Vec<Line> = if self.options.plugins {
+        let foot: Vec<Line> = if plugins {
             let vendor: Vec<_> = self.vendor_plugins().into_iter().cloned().collect();
             body.push(Line::from(Span::styled(" vendor", dim)));
             for (i, p) in vendor.iter().enumerate() {
@@ -774,28 +829,9 @@ impl App {
                 at.push(body.len());
                 body.push(if i == sel { line.reversed() } else { line });
             }
-            vec![Line::default(), Line::from("space toggles  tab: plugins  (saved in ~/.config/tveee/options.txt)").fg(Color::DarkGray)]
+            vec![Line::default(), Line::from("space toggles  tab: plugins  (saved in ~/.config/tveee/options.toml)").fg(Color::DarkGray)]
         };
-        // what fits: the tabs and keys stay; the rows scroll to keep the
-        // chosen one in view
-        let room = usize::from(f.area().height.saturating_sub(2)).saturating_sub(head.len() + foot.len()).max(3);
-        let sel_line = at.get(sel).copied().unwrap_or(0);
-        let start = sel_line.saturating_sub(room / 2).min(body.len().saturating_sub(room));
-        let total = body.len();
-        let shown = total.min(room);
-        let mut text = head.clone();
-        text.extend(body.into_iter().skip(start).take(room));
-        text.extend(foot);
-        let r = popup(f, " options ", text, Color::Blue);
-        let top = r.y + 1 + u16::try_from(head.len()).unwrap_or(0);
-        let bar = scrollbar(f, Bar::Options, r.right().saturating_sub(1), top, u16::try_from(shown).unwrap_or(0), total, start);
-        // which choosable row each body line is (a dragged scrollbar picks by line)
-        self.bars.rows = (0..total).map(|l| at.iter().position(|a| *a == l)).collect();
-        // the rows in view, clickable where they are
-        let rows: Vec<(usize, usize)> =
-            at.iter().enumerate().filter(|(_, l)| (start..start + room).contains(*l)).map(|(i, l)| (i, head.len() + l - start)).collect();
-        self.option_hits(r, &rows);
-        self.hits.extend(bar.map(|b| (b.area, Hit::Scrollbar(b))));
+        (body, at, foot)
     }
 
     /// The options dialog's clickable parts: its tabs, and its rows (each
@@ -881,7 +917,12 @@ impl App {
             ]),
             Line::from(hint).fg(Color::DarkGray),
             Line::default(),
-            Line::from("⏎ go   esc cancel   paste works   ctrl-u clears").fg(Color::DarkGray),
+            Line::from(if it.args_optional() {
+                "⏎ go (nothing typed is fine)   esc cancel   paste works   ctrl-u clears"
+            } else {
+                "⏎ go   esc cancel   paste works   ctrl-u clears"
+            })
+            .fg(Color::DarkGray),
         ];
         let r = popup(f, &format!(" {} ", it.title), text, Color::Yellow);
         self.hits.push((r, Hit::Popup));

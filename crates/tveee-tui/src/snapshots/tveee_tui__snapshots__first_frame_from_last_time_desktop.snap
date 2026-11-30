@@ -1,9 +1,8 @@
 ---
 source: crates/tveee-tui/src/snapshots.rs
-assertion_line: 264
 expression: s
 ---
-┌ tveee ui - 192.168.1.19 ───────────────────────────────────────────────────────────────────────────────────── player ┐
+┌ tveee ui - 192.168.1.19 ─────────────────────────────────────────────────────────────────────────────── ●●● ─ player ┐
 │[F]ree memory │ [:] commands                                                                                          │
 │what     Watching YouTube  (5 min ago; reading the TV...)                                                             │
 │title    A video from last time                                                                                       │

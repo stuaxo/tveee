@@ -60,6 +60,10 @@ pub struct TvState {
     pub list: Option<Arc<std::result::Result<Option<crate::provider::ContextList>, String>>>,
     /// A read of the list has been asked for and hasn't come yet.
     pub list_loading: bool,
+    /// A listing action's rows, as last read (see `Action::Listing`).
+    pub listing: Option<Arc<super::Listed>>,
+    /// A listing has been asked for and hasn't come yet.
+    pub listing_loading: bool,
     /// The last read of the list failed, but the one before is kept (a
     /// connection dropping out doesn't take the list away): why.
     pub list_failed: Option<String>,
@@ -90,6 +94,8 @@ impl TvState {
             guide_loading: false,
             list: None,
             list_loading: false,
+            listing: None,
+            listing_loading: false,
             list_failed: None,
             infos: Arc::default(),
             mem_history: Vec::new(),
@@ -143,6 +149,7 @@ pub enum Change {
     Guide,
     Info,
     List,
+    Listing,
 }
 
 /// What the engine tells front ends.
@@ -194,6 +201,7 @@ impl Handle {
     pub fn send(&self, a: Action) -> std::result::Result<(), mpsc::SendError<Action>> {
         match &a {
             Action::LoadGuide => self.update(|s| s.guide_loading = true),
+            Action::Listing { .. } => self.update(|s| s.listing_loading = true),
             Action::LoadList | Action::ListGo(_) | Action::ListOpen { .. } => self.update(|s| s.list_loading = true),
             Action::Favourite(ch, on) => self.update(|s| {
                 if let Some(Ok(g)) = s.guide.as_mut().map(Arc::make_mut)
@@ -267,6 +275,13 @@ pub fn keep(ip: &str, state: &Mutex<Arc<TvState>>, mut kept: Option<LastSeen>, l
             Msg::Panels(ids) => {
                 update(&mut |st| st.panels = ids.clone());
                 CoreEvent::Changed(Change::Panels)
+            }
+            Msg::Listing(l) => {
+                if let Err(e) = &l.rows {
+                    crate::tlog!("{} FAILED: {e}", l.id);
+                }
+                update(&mut |st| (st.listing, st.listing_loading) = (Some(Arc::new(l.clone())), false));
+                CoreEvent::Changed(Change::Listing)
             }
             Msg::List(l) => {
                 if let Err(e) = &l {

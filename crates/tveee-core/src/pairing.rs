@@ -6,7 +6,7 @@
 //! credentials or a "pairing required" error.
 //!
 //! Credentials are saved per pairing and TV in
-//! `~/.config/tveee/pairings/<id>-<ip>.txt` (readable only by you).
+//! `~/.config/tveee/pairings/<id>-<ip>.toml` (readable only by you).
 
 use crate::Ctx;
 use crate::actions::ActionDescriptor;
@@ -23,22 +23,29 @@ impl Saved {
         self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
     }
 
+    /// A pairing file's keys and values (a number written by hand, `port =
+    /// 8080`, as its text); a file that isn't TOML has none.
     pub fn parse(text: &str) -> Saved {
+        let table: toml::Table = crate::config::parse(text).unwrap_or_default();
         Saved(
-            text.lines()
-                .filter(|l| !l.trim_start().starts_with('#'))
-                .filter_map(|l| l.split_once('='))
-                .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+            table
+                .into_iter()
+                .filter_map(|(k, v)| match v {
+                    toml::Value::String(s) => Some((k, s)),
+                    toml::Value::Integer(_) | toml::Value::Float(_) | toml::Value::Boolean(_) => Some((k, v.to_string())),
+                    _ => None,
+                })
                 .collect(),
         )
     }
 
+    /// As a pairing file: `key = "value"` lines after `# header`.
     pub fn render(&self, header: &str) -> String {
-        let mut s = format!("# {header}\n");
-        for (k, v) in &self.0 {
-            s.push_str(&format!("{k}={v}\n"));
-        }
-        s
+        crate::config::render(header, &self.table()).unwrap_or_default()
+    }
+
+    fn table(&self) -> std::collections::BTreeMap<&str, &str> {
+        self.0.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect()
     }
 }
 
@@ -90,27 +97,24 @@ pub fn by_id(id: &str) -> Option<&'static dyn Pairing> {
 }
 
 fn file(id: &str, ip: &str) -> Option<PathBuf> {
-    Some(crate::dotenv::config_dir()?.join("pairings").join(format!("{id}-{ip}.txt")))
+    crate::config::path(&format!("pairings/{id}-{ip}.toml"))
 }
 
 /// The saved credentials of pairing `id` with the TV at `ip`.
 pub fn load(id: &str, ip: &str) -> Option<Saved> {
-    let saved = Saved::parse(&std::fs::read_to_string(file(id, ip)?).ok()?);
+    let path = file(id, ip)?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    if let Err(e) = crate::config::parse::<toml::Table>(&text) {
+        crate::tlog!("{}: not read: {e}", path.display());
+    }
+    let saved = Saved::parse(&text);
     (!saved.0.is_empty()).then_some(saved)
 }
 
 pub fn save(id: &str, ip: &str, saved: &Saved) -> Result<PathBuf> {
     let Some(path) = file(id, ip) else { return failed("pair: no config folder to save the pairing in") };
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(&path, saved.render(&format!("{id} pairing with {ip} (tveee pair {id})")))?;
     // it's a password for the TV
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    }
+    crate::config::write_private(&path, &format!("{id} pairing with {ip} (tveee pair {id})"), &saved.table())?;
     Ok(path)
 }
 
@@ -196,11 +200,13 @@ mod tests {
 
     #[test]
     fn saved_round_trip() {
-        let s = Saved(vec![("user".into(), "abc".into()), ("key".into(), "x=y".into())]);
+        let s = Saved(vec![("key".into(), "x=y \"quoted\"".into()), ("user".into(), "abc".into())]);
         let text = s.render("test");
         assert!(text.starts_with("# test\n"));
         assert_eq!(Saved::parse(&text), s);
-        assert_eq!(s.get("key"), Some("x=y"));
+        assert_eq!(s.get("key"), Some("x=y \"quoted\""));
         assert_eq!(s.get("nope"), None);
+        // a port written as a number by hand
+        assert_eq!(Saved::parse("port = 8080\nuser = \"kodi\"").get("port"), Some("8080"));
     }
 }

@@ -385,10 +385,13 @@ impl App {
         let _ = actions.send(Action::Favourite(ch, on));
     }
 
-    /// Switch to channel `id` and close the guide.
+    /// Switch to channel `id`, the guide staying open on it (esc closes
+    /// it): flicking through channels from the guide.
     pub(super) fn watch_channel(&mut self, id: u32, actions: &Handle) {
         let ch = self.guide_rows().iter().find(|r| r.channel.id == id).map(|r| r.channel.clone());
-        self.overlay = Overlay::None;
+        if let Overlay::Guide { tab, .. } = self.overlay {
+            self.overlay = Overlay::Guide { tab, at: id };
+        }
         if let Some(ch) = ch {
             self.note = format!("switching to {}...", ch.label());
             self.settle(self.note.clone(), None);

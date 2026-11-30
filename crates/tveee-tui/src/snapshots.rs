@@ -27,6 +27,8 @@ fn app_with(st: TvState, actions: Vec<ActionDescriptor>) -> App {
     let mut a = App::new("192.168.1.19".into(), handle, actions, true);
     // the options as they come: not the real file's
     a.opts = Some(Vec::new());
+    // no TV: its log isn't streamed
+    a.log.live = false;
     a
 }
 
@@ -96,6 +98,27 @@ fn kodi_paused_desktop() {
 #[test]
 fn kodi_paused_corner() {
     insta::assert_snapshot!(screen(&mut app(kodi_paused()), CORNER));
+}
+
+/// The signal meter, top right beside the mode: a bar less for each retry,
+/// in the corner pane too.
+#[test]
+fn signal_meter_top_right() {
+    use tveee_core::signal::Signal;
+    for (s, cells) in [(Signal::Strong, "●●●"), (Signal::Fair, "◉●○"), (Signal::Weak, "◎○○"), (Signal::Dead, "◌⊗◌")] {
+        for size in [DESKTOP, CORNER] {
+            let mut a = app(kodi_paused());
+            a.signal = s;
+            let top = screen(&mut a, size).lines().next().unwrap_or_default().to_string();
+            assert!(top.ends_with(&format!(" {cells} ─ player ┐")), "{s:?} at {size:?}: {top}");
+        }
+    }
+    // off in the options: not shown
+    let mut a = app(kodi_paused());
+    a.signal = Signal::Weak;
+    a.set_opt(tveee_core::options::SHOW_SIGNAL, false).expect("set");
+    let top = screen(&mut a, DESKTOP).lines().next().unwrap_or_default().to_string();
+    assert!(!top.contains('◎') && top.ends_with("── player ┐"), "{top}");
 }
 
 #[test]
@@ -539,8 +562,7 @@ fn log_select_and_save() {
     assert_eq!(a.overlay, Overlay::Logs { at: Some(n0 + 2), from: Some(n0) });
     let s = screen(&mut a, DESKTOP);
     assert!(s.contains("3 lines selected"), "{s}");
-    let (first, lines) = tveee_core::log::recent_numbered();
-    let picked = super::logview::lines_between(first, &lines, n0, n0 + 2);
+    let picked = super::logview::lines_between(&a.log_shown().view, n0, n0 + 2);
     assert!(
         picked.contains(&format!("{mark} line 0")) && picked.contains(&format!("{mark} line 2")) && !picked.contains(&format!("{mark} line 3")),
         "{picked}"
@@ -1740,4 +1762,309 @@ fn a_choice_is_picked_from_a_list() {
     assert!(rx.try_iter().any(|x| matches!(&x, Action::Run { id: "input.source", args } if args == &["tv"])));
     // a menu key acts at once, with the default
     assert_eq!(super::overlays::pick(&a.actions, 0).0, Overlay::None);
+}
+
+/// Where the pop-up went in the last frame drawn.
+fn popup_at(a: &App) -> ratatui::layout::Rect {
+    a.hits.iter().find(|(_, h)| matches!(h, Hit::Popup)).map(|(r, _)| *r).expect("a pop-up")
+}
+
+/// Sized from all of it, not what's in view: the help keeps its size
+/// scrolled to the end, where the lines left are short.
+#[test]
+fn help_keeps_its_size_as_it_scrolls() {
+    for size in [DESKTOP, CORNER] {
+        let mut a = app(kodi_paused());
+        a.overlay = Overlay::Help(0);
+        screen(&mut a, size);
+        let first = popup_at(&a);
+        a.overlay = Overlay::Help(usize::MAX);
+        let end = screen(&mut a, size);
+        assert_ne!(a.overlay, Overlay::Help(0), "it scrolls at {size:?}");
+        assert_eq!(popup_at(&a), first, "at {size:?}:\n{end}");
+    }
+}
+
+/// Sized for the bigger tab: switching tabs doesn't move the box, nor its
+/// keys at the bottom.
+#[test]
+fn options_keep_their_size_across_tabs() {
+    for size in [DESKTOP, CORNER, (100, 30)] {
+        let mut a = app(kodi_paused());
+        a.plugins.states = plugin_states();
+        a.overlay = Overlay::Options(0);
+        let opts = screen(&mut a, size);
+        let r = popup_at(&a);
+        a.options.plugins = true;
+        let plugs = screen(&mut a, size);
+        assert_eq!(popup_at(&a), r, "at {size:?}:\n{opts}\n{plugs}");
+        // the keys on the last row inside, on both tabs
+        let keys_row = |s: &str| s.lines().nth(usize::from(r.bottom()) - 2).unwrap_or_default().to_string();
+        assert!(keys_row(&opts).contains("space toggles") || size == CORNER, "{opts}");
+        assert!(keys_row(&plugs).contains("apply at once") || size == CORNER, "{plugs}");
+    }
+}
+
+/// The TV's log (a stand-in for the logcat stream): tab shows it, then
+/// through a plugin's filter (NetTV's processes and words); / filters live
+/// over what's kept; esc clears the filter, then closes and stops the stream.
+#[test]
+fn log_tabs_and_filter() {
+    use tveee_core::tvlogs::{LogFilter, Stream};
+    static FILTERS: [LogFilter; 1] =
+        [LogFilter { name: "NetTV", packages: &["org.droidtv.nettvbrowser"], words: &["chromium"], command: Some("philips.nettv_log") }];
+    let logcat = |lines: &[&str]| lines.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let mut a = app(kodi_paused());
+    a.log.filters = Some(&FILTERS);
+    a.log.stream = Some(Stream::of(
+        logcat(&[
+            "11-30 10:00:00.000 I/chromium(  123): [INFO:CONSOLE(1)] player ready",
+            "11-30 10:00:00.500 D/AudioFlinger(  77): volume 12",
+            "11-30 10:00:01.000 W/cr_media(  123): buffering",
+            "11-30 10:00:01.500 D/Browser(  456): page shown",
+            "11-30 10:00:02.000 I/chromium(  123): [INFO:CONSOLE(9)] playing",
+        ]),
+        vec![("org.droidtv.nettvbrowser".to_string(), vec!["456".to_string()])],
+    ));
+    a.overlay = Overlay::Logs { at: None, from: None };
+    let s = screen(&mut a, DESKTOP);
+    assert!(s.contains(" tveee  logcat  NetTV ") && s.contains("tab log"), "{s}");
+    // the tabs are clickable, where each is drawn
+    let h = Handle::new(std::sync::mpsc::channel().0, Arc::new(Mutex::new(Arc::new(kodi_paused()))));
+    let tab_at = |a: &App, i: usize| a.hits.iter().find(|(_, h)| *h == Hit::LogTab(i)).map(|(r, _)| *r).expect("a tab");
+    let (top, nettv) = (s.lines().find(|l| l.contains(" log ")).unwrap_or_default().to_string(), tab_at(&a, 2));
+    let drawn: String = top.chars().skip(usize::from(nettv.x)).take(usize::from(nettv.width)).collect();
+    assert_eq!(drawn, " NetTV ");
+    a.click(nettv.x + 2, nettv.y, &h);
+    assert_eq!(a.log.source, 2);
+    screen(&mut a, DESKTOP);
+    let tveee = tab_at(&a, 0);
+    a.click(tveee.x, tveee.y, &h);
+    assert_eq!(a.log.source, 0);
+    // tab: the TV's log, all of it
+    a.logs_key(None, None, KeyCode::Tab, KeyModifiers::NONE);
+    let s = screen(&mut a, DESKTOP);
+    assert!(s.contains("5 lines, following the newest") && s.contains("AudioFlinger"), "{s}");
+    // tab: NetTV's lines (the browser's process, or chromium)
+    a.logs_key(None, None, KeyCode::Tab, KeyModifiers::NONE);
+    let s = screen(&mut a, DESKTOP);
+    assert!(s.contains("3 lines, following the newest") && s.contains("page shown") && !s.contains("AudioFlinger") && !s.contains("buffering"), "{s}");
+    // a line arriving shows at once, if it's NetTV's
+    {
+        let st = a.log.stream.as_ref().unwrap();
+        let mut st = st.state.lock().unwrap();
+        st.tail.push("11-30 10:00:03.000 D/Browser(  456): page closed".into());
+        st.tail.push("11-30 10:00:03.100 D/AudioFlinger(  77): volume 13".into());
+    }
+    assert!(screen(&mut a, DESKTOP).contains("4 lines, following the newest"));
+    // the button top right: ⏸ while following; a click stops, ▶ follows again
+    let s = screen(&mut a, DESKTOP);
+    let top = s.lines().find(|l| l.contains(" log ")).unwrap_or_default().to_string();
+    assert!(top.trim_end_matches('│').trim_end().ends_with("⏸ ┐"), "{top}");
+    let button = a.hits.iter().find(|(_, h)| matches!(h, Hit::LogFollow)).map(|(r, _)| *r).expect("a button");
+    let (bx, by) = (button.x + 1, button.y);
+    assert_eq!(a.hit_at(bx, by), Some(Hit::LogFollow));
+    let h = Handle::new(std::sync::mpsc::channel().0, Arc::new(Mutex::new(Arc::new(kodi_paused()))));
+    a.click(bx, by, &h);
+    assert!(matches!(a.overlay, Overlay::Logs { at: Some(_), from: None }));
+    assert!(screen(&mut a, DESKTOP).lines().any(|l| l.contains(" log ") && l.trim_end_matches('│').trim_end().ends_with("▶ ┐")));
+    a.click(bx, by, &h);
+    assert_eq!(a.overlay, Overlay::Logs { at: None, from: None });
+    // f stops following (on the newest), and again follows
+    a.logs_key(None, None, KeyCode::Char('f'), KeyModifiers::NONE);
+    let newest = a.log_shown().view.last().map(|(n, _)| *n);
+    assert_eq!(a.overlay, Overlay::Logs { at: newest, from: None });
+    assert!(screen(&mut a, DESKTOP).contains("line 4 of 4"));
+    a.logs_key(newest, None, KeyCode::Char('f'), KeyModifiers::NONE);
+    assert_eq!(a.overlay, Overlay::Logs { at: None, from: None });
+    // / then words: only NetTV's lines with all of them
+    a.logs_key(None, None, KeyCode::Char('/'), KeyModifiers::NONE);
+    for c in "console PLAY".chars() {
+        a.logs_key(None, None, KeyCode::Char(c), KeyModifiers::NONE);
+    }
+    a.logs_key(None, None, KeyCode::Enter, KeyModifiers::NONE);
+    let s = screen(&mut a, DESKTOP);
+    assert!(s.contains("2 of 4 lines") && s.contains("player ready") && !s.contains("page shown"), "{s}");
+    assert!(s.contains("filter: console PLAY"), "{s}");
+    // ↑ from the newest, and copying takes only the lines shown
+    a.logs_key(None, None, KeyCode::Up, KeyModifiers::SHIFT);
+    let Overlay::Logs { at, from } = a.overlay else { panic!() };
+    let picked = super::logview::lines_between(&a.log_shown().view, at.unwrap(), from.unwrap());
+    assert!(picked.contains("player ready") && picked.contains("playing") && !picked.contains("buffering"), "{picked}");
+    // esc: the selection, then the filter, then closed; logging goes on
+    a.logs_key(at, from, KeyCode::Esc, KeyModifiers::NONE);
+    let Overlay::Logs { at, from } = a.overlay else { panic!() };
+    a.logs_key(at, from, KeyCode::Esc, KeyModifiers::NONE);
+    assert!(a.log.filter.is_empty() && matches!(a.overlay, Overlay::Logs { .. }));
+    a.logs_key(at, from, KeyCode::Esc, KeyModifiers::NONE);
+    assert_eq!(a.overlay, Overlay::None);
+    assert!(a.log.stream.is_some());
+    // the top bar: [x] logging, left of the meter; a click stops it, the lines kept
+    let s = screen(&mut a, DESKTOP);
+    let top = s.lines().next().unwrap_or_default().to_string();
+    assert!(top.contains(" [x] logging ─ ●●● ─ player ┐"), "{top}");
+    let toggle = a.hits.iter().find(|(_, h)| *h == Hit::Logging).map(|(r, _)| *r).expect("the toggle");
+    let drawn: String = top.chars().skip(usize::from(toggle.x)).take(usize::from(toggle.width)).collect();
+    assert_eq!(drawn, " [x] logging ");
+    a.click(toggle.x + 1, toggle.y, &h);
+    assert!(a.log.stream.is_none() && a.log.stopped);
+    assert!(screen(&mut a, DESKTOP).lines().next().unwrap_or_default().contains(" [ ] logging "));
+    // opened again: still stopped, what was logged still there
+    a.overlay = Overlay::Logs { at: None, from: None };
+    let s = screen(&mut a, DESKTOP);
+    assert!(a.log.stream.is_none() && s.contains("logging stopped") && s.contains("page closed"), "{s}");
+    // the corner: it fits, the meter and the tag too
+    a.overlay = Overlay::None;
+    let top = screen(&mut a, CORNER).lines().next().unwrap_or_default().to_string();
+    assert!(top.ends_with(" [ ] logging ─ ●●● ─ player ┐"), "{top}");
+    let toggle = a.hits.iter().find(|(_, h)| *h == Hit::Logging).map(|(r, _)| *r).expect("the toggle");
+    assert_eq!(top.chars().skip(usize::from(toggle.x)).take(usize::from(toggle.width)).collect::<String>(), " [ ] logging ");
+    // stopped, tveee's own log stops too: a line logged now isn't shown
+    // until logging starts again (L in the log, as the toggle)
+    tveee_core::log::keep_recent();
+    let mark = format!("logged-while-stopped-{}", std::process::id());
+    a.log.source = 0;
+    a.overlay = Overlay::Logs { at: None, from: None };
+    // (stopped above: on again)
+    a.toggle_logging();
+    assert!(!a.log.stopped);
+    a.logs_key(None, None, KeyCode::Char('L'), KeyModifiers::NONE);
+    assert!(a.log.stopped);
+    tveee_core::tlog!("{mark}");
+    let s = screen(&mut a, DESKTOP);
+    assert!(!s.contains(&mark) && s.contains("logging stopped"), "{s}");
+    a.logs_key(None, None, KeyCode::Char('L'), KeyModifiers::NONE);
+    let s = screen(&mut a, DESKTOP);
+    assert!(s.contains(&mark) && !s.contains("logging stopped"), "{s}");
+    // the filter works on tveee's own log too
+    tveee_core::tlog!("log_tabs_and_filter: a line of tveee's own");
+    a.log.source = 0;
+    a.log.filter = "no-such-words-anywhere".into();
+    a.overlay = Overlay::Logs { at: None, from: None };
+    let s = screen(&mut a, DESKTOP);
+    assert!(s.contains("no lines match the filter"), "{s}");
+}
+
+/// A listing (Kodi's add-ons, a stand-in): chosen, all its rows are read
+/// once; typing filters them as the command line's words do (shown or not);
+/// the box keeps its size; tab reads its other list; esc clears, then closes.
+#[test]
+fn listing_filters_as_you_type() {
+    use tveee_core::actions::{Listing, Row};
+    use tveee_core::engine::Listed;
+    fn addons(_: &tveee_core::actions::Cx, _: &[String]) -> tveee_core::error::Result<Listing> {
+        Ok(Listing::default())
+    }
+    let list = ActionDescriptor::listing("kodi.addons", "kodi", "kodi: list add-ons", addons).modes(&["installed", "available"]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let h = Handle::new(tx, Arc::new(Mutex::new(Arc::new(kodi_paused()))));
+    let mut a = app_with(kodi_paused(), vec![list]);
+    // chosen: the listing opens, and its rows are asked for (the first list)
+    let (next, action) = super::overlays::choose(&list);
+    assert_eq!(next, Overlay::Listing { id: "kodi.addons", mode: 0, sel: 0 });
+    assert_eq!(action, Some(Action::Listing { id: "kodi.addons", args: vec!["installed".into()] }));
+    a.overlay = next;
+    assert!(screen(&mut a, DESKTOP).contains("reading it from the TV"));
+    let rows = vec![
+        Row::new("c3lounge Radio      plugin.audio.c3lounge 1.0.0  Stream c3lounge Radio", ""),
+        Row::new("Catch-up TV & More  plugin.video.catchuptvandmore 0.2.42  It's all in the title.", ""),
+        Row::new("CBC Radio           plugin.audio.cbcradio 2.0.5  (disabled)  CBC", "Canadian public radio"),
+    ];
+    let mut st = (*a.st).clone();
+    st.listing = Some(Arc::new(Listed { id: "kodi.addons", args: vec!["installed".into()], rows: Ok(rows), what: "Kodi add-ons installed" }));
+    a.st = Arc::new(st);
+    let s = screen(&mut a, DESKTOP);
+    assert!(s.contains("3 of 3") && s.contains(" installed ") && s.contains(" available ") && s.contains("Catch-up TV"), "{s}");
+    let size = popup_at(&a);
+    // typing filters, by what's shown or not (a description's end)
+    for c in "radio".chars() {
+        a.listing_key("kodi.addons", 0, 0, KeyCode::Char(c), KeyModifiers::NONE, &h);
+    }
+    let s = screen(&mut a, DESKTOP);
+    assert!(s.contains("2 of 3") && !s.contains("Catch-up TV"), "{s}");
+    assert_eq!(popup_at(&a), size, "it keeps its size as you type");
+    a.listing.filter = "canadian".into();
+    assert!(screen(&mut a, DESKTOP).contains("1 of 3"));
+    a.listing.filter = "nothing like it".into();
+    assert!(screen(&mut a, DESKTOP).contains("no Kodi add-ons installed match \"nothing like it\""));
+    // esc: the filter, then closed
+    a.listing_key("kodi.addons", 0, 0, KeyCode::Esc, KeyModifiers::NONE, &h);
+    assert!(a.listing.filter.is_empty() && matches!(a.overlay, Overlay::Listing { .. }));
+    // tab: the other list, read
+    a.listing_key("kodi.addons", 0, 0, KeyCode::Tab, KeyModifiers::NONE, &h);
+    assert_eq!(a.overlay, Overlay::Listing { id: "kodi.addons", mode: 1, sel: 0 });
+    assert_eq!(rx.try_iter().last(), Some(Action::Listing { id: "kodi.addons", args: vec!["available".into()] }));
+    assert!(screen(&mut a, DESKTOP).contains("reading it from the TV"));
+    a.listing_key("kodi.addons", 1, 0, KeyCode::Esc, KeyModifiers::NONE, &h);
+    assert_eq!(a.overlay, Overlay::None);
+}
+
+/// A listing a log tab shows (NetTV's logcat) opens that tab instead: live.
+#[test]
+fn a_listing_a_log_tab_shows_opens_it() {
+    use tveee_core::tvlogs::LogFilter;
+    static FILTERS: [LogFilter; 1] = [LogFilter { name: "NetTV", packages: &[], words: &["chromium"], command: Some("philips.nettv_log") }];
+    let mut a = app(kodi_paused());
+    a.log.filters = Some(&FILTERS);
+    assert_eq!(a.log_tab_for("philips.nettv_log"), Some(2));
+    assert_eq!(a.log_tab_for("philips.nettv_apps"), None);
+    a.log.filter = "old".into();
+    a.open_log_on(2);
+    assert_eq!((a.overlay, a.log.source, a.log.filter.as_str()), (Overlay::Logs { at: None, from: None }, 2, ""));
+}
+
+/// The remote's colour buttons (teletext): F5-F8 in remote mode, and a
+/// row of buttons on the remote pad, each sending its key.
+#[test]
+fn colour_buttons() {
+    use super::keys::{KEY_BLUE, KEY_GREEN, KEY_RED, KEY_YELLOW};
+    let none = KeyModifiers::NONE;
+    for (f, key) in [(5, KEY_RED), (6, KEY_GREEN), (7, KEY_YELLOW), (8, KEY_BLUE)] {
+        assert_eq!(super::keymap::remote_input(KeyCode::F(f), none), Input::Do(Action::Key(key)));
+    }
+    let mut a = app(kodi_paused());
+    a.mode = Mode::Remote;
+    let s = screen(&mut a, DESKTOP);
+    let row = s.lines().find(|l| l.contains("F5") && l.contains("F8")).unwrap_or_default().to_string();
+    assert!(!row.is_empty(), "{s}");
+    let at = |key: u32| a.hits.iter().find(|(_, h)| *h == Hit::Input(Input::Do(Action::Key(key)))).map(|(r, _)| *r);
+    let (red, blue) = (at(KEY_RED).expect("red"), at(KEY_BLUE).expect("blue"));
+    assert!(red.y == blue.y && red.x < blue.x);
+    // drawn in its colour
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(DESKTOP.0, DESKTOP.1)).unwrap();
+    term.draw(|f| a.draw(f)).unwrap();
+    assert_eq!(term.backend().buffer()[(red.x, red.y)].bg, Color::Red);
+    assert_eq!(term.backend().buffer()[(blue.x, blue.y)].bg, Color::Blue);
+}
+
+/// Watching a channel from the guide keeps the guide open, on that channel.
+#[test]
+fn watching_from_the_guide_keeps_it_open() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let h = Handle::new(tx, Arc::new(Mutex::new(Arc::new(kodi_paused()))));
+    use tveee_core::engine::{Guide, GuideRow};
+    let channel = |id: u32, n: &str, name: &str| tveee_core::provider::Channel { id, number: Some(n.into()), name: Some(name.into()), ..Default::default() };
+    let (first, second) = (channel(1, "101", "BBC One"), channel(2, "102", "BBC Two"));
+    let mut st = kodi_paused();
+    st.guide = Some(Arc::new(Ok(Guide {
+        provider: "test",
+        place: None,
+        lineup: None,
+        rows: vec![GuideRow { channel: first.clone(), events: Vec::new() }, GuideRow { channel: second.clone(), events: Vec::new() }],
+        current: Some(1),
+        pending: Default::default(),
+        news: None,
+    })));
+    let mut a = app(st);
+    a.overlay = Overlay::Guide { tab: GuideTab::All, at: first.id };
+    a.guide_key(GuideTab::All, first.id, KeyCode::Down, KeyModifiers::NONE, &h);
+    let Overlay::Guide { at, .. } = a.overlay else { panic!() };
+    assert_eq!(at, second.id);
+    a.guide_key(GuideTab::All, at, KeyCode::Enter, KeyModifiers::NONE, &h);
+    assert_eq!(a.overlay, Overlay::Guide { tab: GuideTab::All, at: second.id });
+    assert!(rx.try_iter().any(|x| x == Action::Watch(second.clone())));
+    // a click on a channel too
+    a.watch_channel(first.id, &h);
+    assert_eq!(a.overlay, Overlay::Guide { tab: GuideTab::All, at: first.id });
+    assert!(rx.try_iter().any(|x| x == Action::Watch(first.clone())));
 }

@@ -222,8 +222,15 @@ impl Tv {
     /// Ask `a`, again once if the answer isn't a whole one; Ok(None) if it
     /// still isn't.
     pub fn ask_whole<A: Ask>(&self, a: &A) -> Result<Option<A::Answer>> {
+        crate::signal::exchange(|| self.ask_whole_once(a))
+    }
+
+    fn ask_whole_once<A: Ask>(&self, a: &A) -> Result<Option<A::Answer>> {
         let request = a.request(self)?;
         for tries in 0..2 {
+            if tries > 0 {
+                crate::signal::retried();
+            }
             let reply = self.send(&request)?;
             if let Some(answer) = a.parse(&reply)? {
                 return Ok(Some(answer));
@@ -245,18 +252,29 @@ impl Tv {
     /// round trip), anything else one after the other. Each answer whole or
     /// None, as [`Tv::ask_whole`] (one not whole is asked again alone).
     pub fn ask_both<A: Ask, B: Ask>(&self, a: &A, b: &B) -> Result<Both<A, B>> {
+        crate::signal::exchange(|| self.ask_both_once(a, b))
+    }
+
+    fn ask_both_once<A: Ask, B: Ask>(&self, a: &A, b: &B) -> Result<Both<A, B>> {
         let (ra, rb) = (a.request(self)?, b.request(self)?);
         let (Request::Shell(ca), Request::Shell(cb)) = (&ra, &rb) else { return Ok((self.ask_whole(a)?, self.ask_whole(b)?)) };
         let both = self.shell(&[&format!("{}; echo {MARK}; {}", ca.render(), cb.render())])?;
         let (out_a, out_b) = both.split_once(MARK).map_or((both.as_str(), ""), |(x, y)| (x, y.strip_prefix('\n').unwrap_or(y)));
         let reply = |body: &str| Reply { status: 0, body: body.to_string() };
+        // one not whole is asked again alone: a retry
         let first = match a.parse(&reply(out_a))? {
             Some(x) => Some(x),
-            None => self.ask_whole(a)?,
+            None => {
+                crate::signal::retried();
+                self.ask_whole(a)?
+            }
         };
         let second = match b.parse(&reply(out_b))? {
             Some(x) => Some(x),
-            None => self.ask_whole(b)?,
+            None => {
+                crate::signal::retried();
+                self.ask_whole(b)?
+            }
         };
         Ok((first, second))
     }

@@ -120,6 +120,7 @@ pub fn main_layout(area: Rect, small: bool, footer_rows: u16, wants: &Wants) -> 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Bar {
     Log,
+    Listing,
     Help,
     List,
     Options,
@@ -242,6 +243,14 @@ pub enum Hit {
     Chip(usize),
     /// Line N of the log (by its number).
     LogLine(usize),
+    /// The log's play/pause button: follow the newest, or stop.
+    LogFollow,
+    /// Log tab N (see `App::log_tabs`).
+    LogTab(usize),
+    /// The top bar's logging toggle.
+    Logging,
+    /// Row N of a listing (of those the filter keeps).
+    ListingRow(usize),
     /// Item N of the list pane.
     ListRow(usize),
     /// Breadcrumb N of the list pane: back to that list.
@@ -419,7 +428,7 @@ pub(super) fn predict(mut p: tveee_core::devtools::Progress, secs: f64) -> tveee
 pub(super) const SIDE_FROM: u16 = 100;
 
 /// The D-pad's height: three rows of keys and a border.
-const DPAD_ROWS: u16 = 5;
+const DPAD_ROWS: u16 = 6;
 
 /// A small pane (an editor split, a corner of the screen): one row of keys.
 pub(super) fn compact(area: ratatui::layout::Rect) -> bool {
@@ -640,12 +649,47 @@ impl LineBuf {
     }
 }
 
+/// How big a pop-up wants to be inside its border, worked out from all it
+/// could show (every row, every tab), not only what's in view: so it doesn't
+/// shrink as it scrolls or changes tab. The screen still has the last word.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SizeHint {
+    pub width: u16,
+    pub height: u16,
+}
+
+impl SizeHint {
+    /// As wide as the widest of `lines`, as tall as all of them.
+    pub fn of<'a, 'b: 'a>(lines: impl IntoIterator<Item = &'a Line<'b>>) -> SizeHint {
+        let (w, h) = lines.into_iter().fold((0, 0), |(w, h), l| (w.max(l.width()), h + 1));
+        SizeHint { width: u16::try_from(w).unwrap_or(u16::MAX), height: u16::try_from(h).unwrap_or(u16::MAX) }
+    }
+
+    /// Room for both (tabs: the biggest of them).
+    pub fn max(self, other: SizeHint) -> SizeHint {
+        SizeHint { width: self.width.max(other.width), height: self.height.max(other.height) }
+    }
+}
+
 /// [`popup`] with a second title at the top right (a position, a count).
 pub(super) fn popup_titled(f: &mut Frame, title: &str, right: &str, text: Vec<Line>, border: Color) -> ratatui::layout::Rect {
-    let h = u16::try_from(text.len()).unwrap_or(u16::MAX).saturating_add(2);
-    let widest = text.iter().map(Line::width).max().unwrap_or(0).max(title.chars().count() + right.chars().count() + 1);
-    let w = u16::try_from(widest).unwrap_or(u16::MAX).saturating_add(4);
+    popup_sized(f, title, right, text, 0, border, SizeHint::default())
+}
+
+/// [`popup_titled`], at least as big as `hint` (as far as the screen
+/// allows). Rows it adds go above the last `foot` lines (the keys), which
+/// stay at the bottom.
+pub(super) fn popup_sized(f: &mut Frame, title: &str, right: &str, mut text: Vec<Line>, foot: usize, border: Color, hint: SizeHint) -> ratatui::layout::Rect {
     let area = f.area();
+    let fits = usize::from(area.height.saturating_sub(2));
+    let wanted = usize::from(hint.height).min(fits);
+    if text.len() < wanted {
+        let at = text.len().saturating_sub(foot);
+        text.splice(at..at, std::iter::repeat_n(Line::default(), wanted - text.len()));
+    }
+    let h = u16::try_from(text.len()).unwrap_or(u16::MAX).saturating_add(2);
+    let widest = text.iter().map(Line::width).max().unwrap_or(0).max(title.chars().count() + right.chars().count() + 1).max(usize::from(hint.width));
+    let w = u16::try_from(widest).unwrap_or(u16::MAX).saturating_add(4);
     let rect = ratatui::layout::Rect {
         x: area.x + area.width.saturating_sub(w) / 2,
         y: area.y + area.height.saturating_sub(h) / 2,
@@ -661,6 +705,26 @@ pub(super) fn popup_titled(f: &mut Frame, title: &str, right: &str, text: Vec<Li
     rect
 }
 
+/// The top bar's logging toggle: the TV's log being logged (on), or kept
+/// from before (off); a click switches.
+pub(super) fn logging_toggle(on: bool) -> Line<'static> {
+    let (tick, colour) = if on { ("[x]", Color::Green) } else { ("[ ]", Color::Gray) };
+    Line::from(Span::styled(format!(" {tick} logging "), Style::new().fg(colour))).right_aligned()
+}
+
+/// How well messages get through to the TV, for the top border (left of
+/// the mode's tag): `●●●` when they go first time, a bar less for each retry.
+pub(super) fn signal_meter(s: tveee_core::signal::Signal) -> Line<'static> {
+    use tveee_core::signal::Signal;
+    let colour = match s {
+        Signal::Strong => Color::Green,
+        Signal::Fair => Color::Yellow,
+        Signal::Weak => Color::LightRed,
+        Signal::Dead => Color::Red,
+    };
+    Line::from(Span::styled(format!(" {} ", s.glyphs()), Style::new().fg(colour))).right_aligned()
+}
+
 impl App {
     pub(super) fn draw(&mut self, f: &mut Frame) {
         self.hits.clear();
@@ -671,8 +735,18 @@ impl App {
             let _ = self.engine.send(Action::WatchSystem(wanted));
             self.system.watching = wanted;
         }
-        let outer = Block::bordered()
-            .title(Line::from(format!(" tveee ui - {} ", self.ip)).bold())
+        // top right, right to left: the mode's tag, the signal meter, and
+        // (once the TV's log has been logged) the logging toggle
+        let meter = self.opt(tveee_core::options::SHOW_SIGNAL).then(|| signal_meter(self.signal));
+        let logging = self.logging().map(logging_toggle);
+        let mut outer = Block::bordered().title(Line::from(format!(" tveee ui - {} ", self.ip)).bold());
+        if let Some(l) = &logging {
+            outer = outer.title(l.clone());
+        }
+        if let Some(m) = &meter {
+            outer = outer.title(m.clone());
+        }
+        let outer = outer
             .title(
                 Line::from(match self.mode {
                     Mode::Player => " player ",
@@ -695,6 +769,15 @@ impl App {
         let w = u16::try_from(tag.chars().count()).unwrap_or(0);
         let full = f.area();
         self.hits.push((ratatui::layout::Rect { x: full.right().saturating_sub(w + 1), y: full.y, width: w, height: 1 }, Hit::Input(Input::ToggleMode)));
+        // the toggle: left of the tag and the meter, a border cell between each
+        if let Some(l) = &logging {
+            let width = |l: &Line| u16::try_from(l.width()).unwrap_or(0);
+            let lw = width(l);
+            let right = full.right().saturating_sub(1 + w + 1 + meter.as_ref().map_or(0, |m| width(m) + 1));
+            if right >= full.x + lw {
+                self.hits.push((ratatui::layout::Rect { x: right - lw, y: full.y, width: lw, height: 1 }, Hit::Logging));
+            }
+        }
 
         let small = compact(area);
         let bs = buttons(self.mode, self.st.snap.as_ref().is_some_and(|s| s.exact), self.panel_id().is_some());
@@ -786,12 +869,25 @@ impl App {
             (1, 4, "vol+ ", Volume(1)),
             (2, 4, "vol- ", Volume(-1)),
         ];
-        for (row, col, label, act) in keys {
+        // the colour buttons (teletext), each its colour, its key on it
+        use super::keys::{KEY_BLUE, KEY_GREEN, KEY_RED, KEY_YELLOW};
+        let colours = [
+            (0, "  F5 ", Color::Red, KEY_RED),
+            (1, "  F6 ", Color::Green, KEY_GREEN),
+            (2, "  F7 ", Color::Yellow, KEY_YELLOW),
+            (3, "  F8 ", Color::Blue, KEY_BLUE),
+        ];
+        let all = keys
+            .into_iter()
+            .map(|(row, col, label, act)| (row, col, label, Color::Gray, act))
+            .chain(colours.into_iter().map(|(col, label, bg, key)| (3, col, label, bg, Key(key))));
+        for (row, col, label, bg, act) in all {
             let r = ratatui::layout::Rect { x: inner.x + 1 + col * 7, y: inner.y + row, width: 5, height: 1 };
             if r.right() > inner.right() || r.y >= inner.bottom() {
                 continue;
             }
-            f.render_widget(Paragraph::new(Span::styled(label, Style::new().fg(Color::Black).bg(Color::Gray))), r);
+            let fg = if bg == Color::Blue || bg == Color::Red { Color::White } else { Color::Black };
+            f.render_widget(Paragraph::new(Span::styled(label, Style::new().fg(fg).bg(bg))), r);
             self.hits.push((r, Hit::Input(Input::Do(act))));
         }
     }

@@ -1,6 +1,7 @@
 //! tveee's own settings (not the TV's): on/off options kept in
-//! `~/.config/tveee/options.txt` as `name=on|off`, and a choice for each
-//! vendor plugin (`plugin.kodi=on|off`; none: decided by checking the TV).
+//! `~/.config/tveee/options.toml` as `name = true|false`, and a choice for
+//! each vendor plugin in its `[plugins]` table (`kodi = false`; none:
+//! decided by checking the TV).
 //! Set from the UI's options dialog (`,`) or `tveee options`.
 
 use crate::Ctx;
@@ -24,76 +25,51 @@ pub const LOW_BANDWIDTH: &str = "low-bandwidth";
 pub const SHOW_LOAD: &str = "show-load";
 pub const PREDICT_POSITION: &str = "predict-position";
 pub const LIST_SYNC: &str = "list-sync-folder";
+pub const SHOW_SIGNAL: &str = "show-connection-strength";
 
 pub const OPTIONS: &[Opt] = &[
-    Opt {
-        name: SCROLL_ANIMATION,
-        label: "scroll animations",
-        help: "the UI's guide slides smoothly when moving through time (else it jumps)",
-        default: true,
-        choices: None,
-    },
-    Opt {
-        name: FAST_KEYS,
-        label: "fast keys",
-        help: "keys go straight to the TV's input devices (off: Android's slower 'input' command)",
-        default: true,
-        choices: None,
-    },
-    Opt {
-        name: SHOW_PACKAGES,
-        label: "package names",
-        help: "the UI's launcher shows each app's package (com.example.app) too; # there toggles it",
-        default: false,
-        choices: None,
-    },
+    Opt { name: SCROLL_ANIMATION, label: "scroll animations", help: "Slide the guide through time, rather than jump", default: true, choices: None },
+    Opt { name: FAST_KEYS, label: "fast keys", help: "Send keys straight to the TV. Off uses Android's slower input command", default: true, choices: None },
+    Opt { name: SHOW_PACKAGES, label: "package names", help: "Show package names in the launcher. Toggle with #", default: false, choices: None },
     Opt {
         name: LOW_BANDWIDTH,
         label: "update frequency",
-        help: "how often the UI reads the TV: every second, or every 4s to save bandwidth (what you do still shows at once)",
+        help: "Read the TV every second, or every 4 seconds to save bandwidth",
         default: false,
         choices: Some(["responsive", "low bandwidth"]),
     },
-    Opt {
-        name: PREDICT_POSITION,
-        label: "predict position",
-        help: "the UI moves the progress bar between reads, as fast as it's playing (still while you pause or seek)",
-        default: true,
-        choices: None,
-    },
-    Opt {
-        name: LIST_SYNC,
-        label: "sync folder",
-        help: "browsing Kodi in the UI's list (t) opens each folder on the TV too (off: only what you play); ^S there toggles it",
-        default: false,
-        choices: None,
-    },
-    Opt {
-        name: SHOW_LOAD,
-        label: "load & memory",
-        help: "the UI's top line shows the TV's load and free memory (off: not read, unless the system panel is open)",
-        default: true,
-        choices: None,
-    },
+    Opt { name: PREDICT_POSITION, label: "predict position", help: "Move the progress bar between reads", default: true, choices: None },
+    Opt { name: LIST_SYNC, label: "sync folder", help: "Open Kodi folders on the TV as you browse. Toggle with Ctrl+S", default: false, choices: None },
+    Opt { name: SHOW_LOAD, label: "load & memory", help: "Show the TV's load and free memory", default: true, choices: None },
+    Opt { name: SHOW_SIGNAL, label: "connection strength", help: "Display connection quality to the TV", default: true, choices: None },
 ];
 
 fn file() -> Option<std::path::PathBuf> {
-    Some(crate::dotenv::config_dir()?.join("options.txt"))
+    crate::config::path("options.toml")
 }
 
-/// `name=on|off` lines; anything else is ignored.
+/// The options file: the options, and the plugins' choices.
+#[derive(serde::Serialize, Default)]
+struct File {
+    #[serde(flatten)]
+    options: std::collections::BTreeMap<String, bool>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    plugins: std::collections::BTreeMap<String, bool>,
+}
+
+/// The file's options, then its plugins' choices (as `plugin.<name>`);
+/// what isn't true or false is passed over (hand-edited), and a file that
+/// isn't TOML has none (the log says why).
 pub fn parse(text: &str) -> Vec<(String, bool)> {
-    text.lines()
-        .filter_map(|l| {
-            let (k, v) = l.split_once('=')?;
-            let on = match v.trim() {
-                "on" | "true" | "yes" | "1" => true,
-                "off" | "false" | "no" | "0" => false,
-                _ => return None,
-            };
-            Some((k.trim().to_string(), on))
-        })
-        .collect()
+    let table: toml::Table = crate::config::parse(text).unwrap_or_else(|e| {
+        crate::tlog!("options: not read: {e}");
+        toml::Table::new()
+    });
+    let mut all: Vec<(String, bool)> = table.iter().filter_map(|(k, v)| Some((k.clone(), v.as_bool()?))).collect();
+    if let Some(plugins) = table.get("plugins").and_then(toml::Value::as_table) {
+        all.extend(plugins.iter().filter_map(|(k, v)| Some((format!("{PLUGIN}{k}"), v.as_bool()?))));
+    }
+    all
 }
 
 static SET: Mutex<Option<Vec<(String, bool)>>> = Mutex::new(None);
@@ -120,20 +96,16 @@ pub fn set(name: &str, on: bool) -> Result<()> {
     save(all)
 }
 
-/// The file's text for `all`: the options in their order, then the
-/// plugin choices.
+/// The file's text for `all`: the options, then the plugin choices.
 pub fn format(all: &[(String, bool)]) -> String {
-    let on = |v: bool| if v { "on" } else { "off" };
-    let mut text = String::from("# tveee options (tveee options, or , in the ui)\n");
-    for o in OPTIONS {
-        if let Some((_, v)) = all.iter().find(|(k, _)| k == o.name) {
-            text.push_str(&format!("{}={}\n", o.name, on(*v)));
-        }
+    let mut f = File::default();
+    for (k, v) in all {
+        match k.strip_prefix(PLUGIN) {
+            Some(p) => f.plugins.insert(p.to_string(), *v),
+            None => f.options.insert(k.clone(), *v),
+        };
     }
-    for (k, v) in all.iter().filter(|(k, _)| k.starts_with(PLUGIN)) {
-        text.push_str(&format!("{k}={}\n", on(*v)));
-    }
-    text
+    crate::config::render("tveee options (tveee options, or , in the ui)", &f).unwrap_or_default()
 }
 
 fn save(all: Vec<(String, bool)>) -> Result<()> {
@@ -146,7 +118,8 @@ fn save(all: Vec<(String, bool)>) -> Result<()> {
     Ok(())
 }
 
-/// The prefix of a plugin's choice in the file: `plugin.kodi=off`.
+/// The prefix of a plugin's choice as kept here (`plugin.kodi`; the file's
+/// `[plugins]` table).
 const PLUGIN: &str = "plugin.";
 
 /// The choice saved for vendor plugin `name`: on, off, or None (decided by
@@ -185,13 +158,22 @@ pub fn choice_word(choice: Option<bool>) -> &'static str {
 fn options(c: &Ctx, args: &[String]) -> Result<()> {
     match args {
         [] => {
-            for o in OPTIONS {
-                let on = get(o.name);
-                let value = match o.choices {
-                    Some(c) => format!("{} ({})", if on { "on" } else { "off" }, c[usize::from(on)]),
-                    None => (if on { "on" } else { "off" }).to_string(),
-                };
-                println!("{:<18} {:<4} {}", o.name, value, o.help);
+            let rows: Vec<(&str, String, &str)> = OPTIONS
+                .iter()
+                .map(|o| {
+                    let on = get(o.name);
+                    let value = match o.choices {
+                        Some(c) => format!("{} ({})", if on { "on" } else { "off" }, c[usize::from(on)]),
+                        None => (if on { "on" } else { "off" }).to_string(),
+                    };
+                    (o.name, value, o.help)
+                })
+                .collect();
+            // columns as wide as their widest
+            let name_w = rows.iter().map(|r| r.0.len()).max().unwrap_or(0);
+            let value_w = rows.iter().map(|r| r.1.chars().count()).max().unwrap_or(0);
+            for (name, value, help) in rows {
+                println!("{name:<name_w$}  {value:<value_w$}  {help}");
             }
             println!("\nvendor plugins (tveee options plugin <name> on|off|auto; from the next start):");
             for p in c.plugins.iter().filter(|p| p.source != crate::plugin::Source::Builtin) {
@@ -235,7 +217,7 @@ pub fn actions() -> Vec<ActionDescriptor> {
         ActionDescriptor::terminal("options.options", "options", "tveee's own settings: list them, or set one", options)
             .cli("options", "[<name> on|off | plugin <name> on|off|auto]", "tveee's own settings: list them, or set one")
             .long(
-                "Saved in ~/.config/tveee/options.txt. In the ui, ',' opens the same options.\n\
+                "Saved in ~/.config/tveee/options.toml. In the ui, ',' opens the same options.\n\
          \n\
          Vendor plugins (philips, kodi, youtube) are on when checking the TV finds\n\
          what they're for ('auto'); 'on' or 'off' fixes that, from tveee's next start.\n\
@@ -250,7 +232,10 @@ mod tests {
 
     #[test]
     fn reads_options() {
-        assert_eq!(parse("# x\nscroll-animation=off\nother=on\nbad=maybe\n"), [("scroll-animation".to_string(), false), ("other".to_string(), true)]);
+        let read = parse("# x\nscroll-animation = false\nother = true\nbad = \"maybe\"\n");
+        assert_eq!(read, [("other".to_string(), true), ("scroll-animation".to_string(), false)]);
+        // not TOML: none
+        assert!(parse("scroll-animation=off").is_empty());
         assert!(OPTIONS.iter().any(|o| o.name == SCROLL_ANIMATION));
     }
 
@@ -258,7 +243,7 @@ mod tests {
     fn plugin_choices_kept_after_the_options() {
         let all = vec![("plugin.kodi".to_string(), false), (SCROLL_ANIMATION.to_string(), true), ("plugin.philips".to_string(), true)];
         let text = format(&all);
-        assert_eq!(text.lines().skip(1).collect::<Vec<_>>(), ["scroll-animation=on", "plugin.kodi=off", "plugin.philips=on"]);
+        assert_eq!(text.lines().skip(1).collect::<Vec<_>>(), ["scroll-animation = true", "", "[plugins]", "kodi = false", "philips = true"]);
         assert_eq!(parse(&text), [(SCROLL_ANIMATION.to_string(), true), ("plugin.kodi".to_string(), false), ("plugin.philips".to_string(), true)]);
         assert_eq!((choice_word(Some(true)), choice_word(Some(false)), choice_word(None)), ("on", "off", "auto"));
     }

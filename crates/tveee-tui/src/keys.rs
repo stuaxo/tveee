@@ -113,7 +113,18 @@ pub const REMOTE: &[RemoteKey] = &[
     rk(KeyCode::Home, "home", KEY_HOME, "the TV's home screen"),
     rk(KeyCode::PageUp, "pgup", KEY_PAGE_UP, "page up"),
     rk(KeyCode::PageDown, "pgdn", KEY_PAGE_DOWN, "page down"),
+    // the colour buttons (teletext, and apps that use them)
+    rk(KeyCode::F(5), "F5", KEY_RED, "red (teletext and apps' colour buttons)"),
+    rk(KeyCode::F(6), "F6", KEY_GREEN, "green"),
+    rk(KeyCode::F(7), "F7", KEY_YELLOW, "yellow"),
+    rk(KeyCode::F(8), "F8", KEY_BLUE, "blue"),
 ];
+
+/// The remote's colour buttons (Android's PROG_RED to PROG_BLUE).
+pub const KEY_RED: u32 = 183;
+pub const KEY_GREEN: u32 = 184;
+pub const KEY_YELLOW: u32 = 185;
+pub const KEY_BLUE: u32 = 186;
 
 /// Remote mode's other keys: typed into the TV.
 pub const TYPING: Bind = Bind { keys: "typing", what: "typed into the TV (a search box, say); pasting too" };
@@ -233,7 +244,7 @@ pub const SCREENS: &[Section] = &[
             b("typing", "filter the channels (⌫ deletes, ^U clears)"),
             b("↑ ↓", "channels (pgup pgdn home end too)"),
             b("← →", "earlier, later"),
-            b("⏎", "watch it (clicking the channel too)"),
+            b("⏎", "watch it, the guide staying open (clicking the channel too)"),
             b("*", "a favourite or not (clicking the star too)"),
             b("tab", "the next tab: all, favourites, radio"),
             b("S-tab", "into the programme's details"),
@@ -272,16 +283,31 @@ pub const SCREENS: &[Section] = &[
         keys: &[b("typing", "where (⌫ deletes, ^U clears)"), b("⏎", "open it"), b("esc", "back to the list")],
     },
     Section {
+        name: "a list of things",
+        how: "commands that list (NetTV apps, Kodi add-ons)",
+        keys: &[
+            b("typing", "filter: only rows with every word typed (⌫, ^U clears)"),
+            b("↑ ↓", "a row (pgup pgdn home end too)"),
+            b("⏎", "copy the row"),
+            b("tab", "the other list (Kodi: installed, available)"),
+            b("esc", "clear the filter, then close"),
+        ],
+    },
+    Section {
         name: "the log",
         how: "commands: ui: show the log",
         keys: &[
             b("↑ ↓", "a line (pgup pgdn too; shift: select)"),
             b("home", "the oldest"),
+            b("f", "follow the newest, or stop following (⏸ ▶ top right)"),
+            b("L", "logging on or off (the top bar's [x] logging): off, no new lines"),
             b("end", "follow the newest"),
             b("v", "start or end a selection"),
             b("y ⏎", "copy the line or the selection"),
-            b("s", "save the log to a file"),
-            b("esc", "let go of the selection, then close (q closes)"),
+            b("s", "save the lines shown to a file"),
+            b("/", "filter: only lines with every word typed (⏎ done, esc clears)"),
+            b("tab", "the next log: tveee's, the TV's (logcat), or the TV's filtered (NetTV); or click one"),
+            b("esc", "let go of the selection, then the filter, then close (q closes)"),
         ],
     },
     Section {
