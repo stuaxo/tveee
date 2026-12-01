@@ -282,6 +282,9 @@ impl Engine {
         spawn_named("preview", move || preview_lane(&sh, &preview_msgs));
         let sh = Arc::clone(&shared);
         spawn_named("push", move || push_lane(&sh, &push_wake));
+        let (prefetch_tx, prefetch_rx) = mpsc::channel();
+        let sh = Arc::clone(&shared);
+        spawn_named("prefetch", move || prefetch_lane(&sh, &prefetch_rx));
         let refresher = Refresher {
             tv: shared.tv(),
             shared: Arc::clone(&shared),
@@ -290,6 +293,8 @@ impl Engine {
             kept_power: Default::default(),
             kept_window: Default::default(),
             last_activity: None,
+            prefetch: prefetch_tx,
+            prefetched: None,
             said: String::new(),
             system: None,
             read_at: Instant::now(),

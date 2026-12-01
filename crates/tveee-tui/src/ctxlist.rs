@@ -171,6 +171,11 @@ impl App {
             KeyCode::Esc => return self.close_list(actions),
             KeyCode::Char('c') if mods.contains(KeyModifiers::CONTROL) => return self.close_list(actions),
             KeyCode::Enter => return self.list_choose(sel, actions),
+            // space on a link, nothing typed: its menu (typed, it's the filter's)
+            KeyCode::Char(' ') if self.list.filter.is_empty() && self.list_link(sel).is_some() => {
+                self.overlay = Overlay::LinkMenu { sel, at: 0 };
+                return;
+            }
             c if listnav::is_move(c) => {
                 if let Some(to) = listnav::step(pos, shown.len(), c) {
                     self.overlay = Overlay::List { sel: shown[to] };
@@ -340,6 +345,10 @@ impl App {
     /// another, and follow its highlight when it moves. Stops the refresh
     /// reading where the list is once the pane has closed another way.
     pub(super) fn list_sync(&mut self, change: Change) {
+        // the link menu is over the list: it's still open (and it stays put)
+        if matches!(self.overlay, Overlay::LinkMenu { .. }) {
+            return;
+        }
         let Overlay::List { sel } = self.overlay else {
             if self.list.watching {
                 let _ = self.engine.send(Action::WatchList(false));
@@ -591,5 +600,75 @@ impl App {
                 }
             }
         }
+    }
+}
+
+/// What the link menu offers, in order.
+pub const LINK_CHOICES: [&str; 2] = ["Open", "Copy link"];
+
+impl App {
+    /// List item `sel`'s link, if it's one (its title and address).
+    pub(super) fn list_link(&self, sel: usize) -> Option<(String, String)> {
+        let item = self.list_ok()?.items.get(sel)?;
+        match &item.go {
+            tveee_core::more::Go::Link(url) if !item.folder => Some((item.label.clone(), url.clone())),
+            _ => None,
+        }
+    }
+
+    /// Keys in the link menu: ↑↓ (tab) choose, ⏎ does it, o opens, c or y
+    /// copies; esc (space) goes back to the list.
+    ///
+    /// Its keys are listed in keys.rs, "a link's menu": they're handled
+    /// here, not from that table, so change the rows with this.
+    pub(super) fn link_menu_key(&mut self, sel: usize, at: usize, code: KeyCode, actions: &Handle) {
+        let n = LINK_CHOICES.len();
+        match code {
+            KeyCode::Up | KeyCode::BackTab => self.overlay = Overlay::LinkMenu { sel, at: (at + n - 1) % n },
+            KeyCode::Down | KeyCode::Tab => self.overlay = Overlay::LinkMenu { sel, at: (at + 1) % n },
+            KeyCode::Enter => self.link_choice(sel, at, actions),
+            KeyCode::Char('o') => self.link_choice(sel, 0, actions),
+            KeyCode::Char('c' | 'y') => self.link_choice(sel, 1, actions),
+            KeyCode::Esc | KeyCode::Char(' ' | 'q') => self.overlay = Overlay::List { sel },
+            _ => {}
+        }
+    }
+
+    /// Do link menu choice `i` for item `sel`: open it (as ⏎ in the list),
+    /// or copy its address (back to the list).
+    pub(super) fn link_choice(&mut self, sel: usize, i: usize, actions: &Handle) {
+        self.overlay = Overlay::List { sel };
+        match i {
+            0 => self.list_choose(sel, actions),
+            _ => {
+                if let Some((_, url)) = self.list_link(sel) {
+                    self.note = links::copy_text(&url, "the link");
+                }
+            }
+        }
+    }
+
+    pub(super) fn draw_link_menu(&mut self, f: &mut Frame, sel: usize, at: usize) {
+        // the list stays behind it
+        self.draw_list(f, sel);
+        let Some((title, url)) = self.list_link(sel) else { return };
+        let mut buf = LineBuf::default();
+        buf.push(Line::default());
+        for (i, c) in LINK_CHOICES.iter().enumerate() {
+            let line = Line::from(format!("  {c}  "));
+            buf.push_hit(if i == at { line.reversed() } else { line }, Hit::LinkChoice(i));
+        }
+        buf.push(Line::default());
+        // the whole address, wrapped to fit
+        let width = usize::from(f.area().width.saturating_sub(10)).max(20);
+        let chars: Vec<char> = url.chars().collect();
+        for part in chars.chunks(width) {
+            buf.push(Line::from(format!("  {}", part.iter().collect::<String>())).fg(Color::DarkGray));
+        }
+        // the title fits on the border (shortened with … when it doesn't)
+        let most = usize::from(f.area().width.saturating_sub(8)).max(10);
+        let title = if title.chars().count() > most { format!("{}…", title.chars().take(most - 1).collect::<String>()) } else { title };
+        let (_, hits) = buf.popup(f, &format!(" {title} "), "", Color::Cyan);
+        self.hits.extend(hits);
     }
 }

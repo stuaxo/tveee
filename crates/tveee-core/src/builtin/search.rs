@@ -32,6 +32,23 @@ pub struct Searchable {
     pub way: Way,
     /// Also takes "play from search" (play the best match straight away).
     pub play: Option<String>,
+    /// Its only search screen is a player (Philips' NetTV recommender's
+    /// `...PlaybackActivity`): it says it takes searches so the TV's own
+    /// search can hand it something to play, but there's nothing to search.
+    pub playback_only: bool,
+}
+
+/// Whether activity `component` is a player, by its name (`...Playback...`,
+/// `...Player...`).
+pub fn is_player(component: &str) -> bool {
+    let name = component.rsplit(['/', '.']).next().unwrap_or("").to_lowercase();
+    name.contains("playback") || name.contains("player")
+}
+
+/// The apps to offer for searching: all of them, or (the option on, as it
+/// is unless turned off) not those whose only search is a player.
+pub fn offered(all: &[Searchable], skip_playback: bool) -> Vec<&Searchable> {
+    all.iter().filter(|s| !(skip_playback && s.playback_only)).collect()
 }
 
 const QUERY_CMD: &str = "\
@@ -81,7 +98,9 @@ pub fn parse_searchable(out: &str, installed: Option<&str>) -> Vec<Searchable> {
                 None => continue,
             },
         };
-        out.push(Searchable { package: p.clone(), way, play: best(&mine(&play, &p)) });
+        let play = best(&mine(&play, &p));
+        let playback_only = play.is_none() && matches!(&way, Way::Intent { action, component } if *action != PLAY && is_player(component));
+        out.push(Searchable { package: p.clone(), way, play, playback_only });
     }
     if let Some(pm) = installed {
         let have: Vec<&str> = pm.lines().filter_map(|l| l.trim().strip_prefix("package:")).collect();
@@ -89,7 +108,7 @@ pub fn parse_searchable(out: &str, installed: Option<&str>) -> Vec<Searchable> {
             let Some(link) = p.search_link() else { continue };
             for pkg in p.hosts() {
                 if have.contains(pkg) && !out.iter().any(|s| s.package == *pkg) {
-                    out.push(Searchable { package: pkg.to_string(), way: Way::Link(link), play: None });
+                    out.push(Searchable { package: pkg.to_string(), way: Way::Link(link), play: None, playback_only: false });
                 }
             }
         }
@@ -233,7 +252,9 @@ fn run(tv: &Tv, app: &str, query: &str, play: bool, keys: bool, dry: bool) -> Re
 }
 
 fn list(tv: &Tv) -> Result<()> {
-    let mut all = searchable(tv)?;
+    let found = searchable(tv)?;
+    let skip = crate::options::get(crate::options::SKIP_PLAYBACK_SEARCH);
+    let mut all: Vec<Searchable> = offered(&found, skip).into_iter().cloned().collect();
     all.sort_by_key(|s| (apps::by_package(&s.package).and_then(|a| a.alias).is_none(), label(&s.package).to_lowercase()));
     for s in all {
         let how = match (&s.way, &s.play) {
@@ -243,6 +264,10 @@ fn list(tv: &Tv) -> Result<()> {
             _ => "search",
         };
         println!("{:<32} {how}", label(&s.package));
+    }
+    let left_out: Vec<String> = found.iter().filter(|s| skip && s.playback_only).map(|s| label(&s.package)).collect();
+    if !left_out.is_empty() {
+        println!("\n(left out, their search only plays: {}; tveee options {} off lists them)", left_out.join(", "), crate::options::SKIP_PLAYBACK_SEARCH);
     }
     Ok(())
 }
@@ -293,4 +318,28 @@ pub fn actions() -> Vec<ActionDescriptor> {
          only --keys can reach them, and only if the app answers the search key.",
             ),
     ]
+}
+
+#[cfg(test)]
+mod playback_tests {
+    use super::*;
+
+    #[test]
+    fn playback_only_apps_are_marked() {
+        // as the Philips TV answers: the recommender's search is its player
+        let out = "    org.droidtv.nettvrecommender/.NetTvRecommenderPlaybackActivity\n    org.xbmc.kodi/.XBMCSearchableActivity\n    com.example.tv/.ui.SearchActivity\n    com.example.tv/.PlayerActivity\n@@\n@@\n    com.example.music/.MusicPlayerActivity\n";
+        let all = parse_searchable(out, None);
+        let marked = |p: &str| all.iter().find(|s| s.package == p).map(|s| s.playback_only);
+        assert_eq!(marked("org.droidtv.nettvrecommender"), Some(true));
+        assert_eq!(marked("org.xbmc.kodi"), Some(false));
+        // a search screen as well as a player: searchable
+        assert_eq!(marked("com.example.tv"), Some(false));
+        // play from search: it searches, by playing
+        assert_eq!(marked("com.example.music"), Some(false));
+        assert!(is_player("org.droidtv.nettvrecommender/.NetTvRecommenderPlaybackActivity"));
+        assert!(!is_player("org.xbmc.kodi/.XBMCSearchableActivity"));
+        // offered: without it, unless asked for all
+        assert_eq!(offered(&all, true).len(), all.len() - 1);
+        assert_eq!(offered(&all, false).len(), all.len());
+    }
 }

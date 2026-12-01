@@ -264,6 +264,7 @@ pub const SCREENS: &[Section] = &[
             b("typing", "filter it (^U clears)"),
             b("↑ ↓", "choose (pgup pgdn home end too)"),
             b("⏎", "open the folder, play the item"),
+            b("space", "on a link: open or copy it (nothing typed; else it's typed)"),
             b("⌫ ←", "up a level (with nothing typed; else ⌫ deletes)"),
             b("alt+↑", "up a level"),
             b("tab", "the breadcrumbs"),
@@ -271,6 +272,11 @@ pub const SCREENS: &[Section] = &[
             b("^S", "open the folders on the TV too (Kodi's library, browsed here)"),
             b("esc", "clear the filter, then close (^C closes)"),
         ],
+    },
+    Section {
+        name: "a link's menu",
+        how: "space on a link in the app's list",
+        keys: &[b("↑ ↓ tab", "choose"), b("⏎", "do it"), b("o", "open it"), b("c y", "copy the link"), b("esc", "back to the list (space too)")],
     },
     Section {
         name: "the breadcrumbs",

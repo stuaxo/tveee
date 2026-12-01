@@ -251,6 +251,8 @@ pub enum Hit {
     Logging,
     /// Row N of a listing (of those the filter keeps).
     ListingRow(usize),
+    /// Choice N of the link menu (open, copy).
+    LinkChoice(usize),
     /// Item N of the list pane.
     ListRow(usize),
     /// Breadcrumb N of the list pane: back to that list.

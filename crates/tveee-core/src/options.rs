@@ -26,6 +26,8 @@ pub const SHOW_LOAD: &str = "show-load";
 pub const PREDICT_POSITION: &str = "predict-position";
 pub const LIST_SYNC: &str = "list-sync-folder";
 pub const SHOW_SIGNAL: &str = "show-connection-strength";
+pub const SKIP_PLAYBACK_SEARCH: &str = "skip-playback-search";
+pub const PREFETCH_YOUTUBE: &str = "prefetch-youtube-links";
 
 pub const OPTIONS: &[Opt] = &[
     Opt { name: SCROLL_ANIMATION, label: "scroll animations", help: "Slide the guide through time, rather than jump", default: true, choices: None },
@@ -42,6 +44,20 @@ pub const OPTIONS: &[Opt] = &[
     Opt { name: LIST_SYNC, label: "sync folder", help: "Open Kodi folders on the TV as you browse. Toggle with Ctrl+S", default: false, choices: None },
     Opt { name: SHOW_LOAD, label: "load & memory", help: "Show the TV's load and free memory", default: true, choices: None },
     Opt { name: SHOW_SIGNAL, label: "connection strength", help: "Display connection quality to the TV", default: true, choices: None },
+    Opt {
+        name: SKIP_PLAYBACK_SEARCH,
+        label: "don't search playback-only apps",
+        help: "Leave out apps whose search only opens a player (NetTV recommendations)",
+        default: true,
+        choices: None,
+    },
+    Opt {
+        name: PREFETCH_YOUTUBE,
+        label: "prefetch YouTube links in the background",
+        help: "Read a video's chapters and links when it starts, so its list opens at once (yt-dlp)",
+        default: true,
+        choices: None,
+    },
 ];
 
 fn file() -> Option<std::path::PathBuf> {
