@@ -348,6 +348,10 @@ pub struct Refresher {
     /// What the last refresh said was on: a title the media session drops
     /// for a moment is kept while the same thing plays.
     pub last_activity: Option<Activity>,
+    /// The prefetch lane ([`prefetch_lane`]): what's playing read ahead.
+    pub prefetch: Sender<String>,
+    /// The link last asked to be read ahead (each once).
+    pub prefetched: Option<String>,
     /// The state last shown, as [`state_line`] says it: a change is logged.
     pub said: String,
     /// The system figures last read, and when (read less often, or not at
@@ -574,6 +578,16 @@ impl Refresher {
         };
         let activity = activity.map(|a| nowplaying::keep_title(self.last_activity.as_ref(), a));
         self.last_activity.clone_from(&activity);
+        // something new playing whose details are slow to read (a YouTube
+        // video): read them in a lull, so its list opens at once
+        let link = activity.as_ref().and_then(|a| a.url.clone());
+        let reads_ahead = pkg.as_deref().and_then(crate::provider::for_package).and_then(|pr| pr.details()).is_some_and(crate::provider::Details::read_ahead);
+        if let Some(link) =
+            link.filter(|l| wants_prefetch(self.prefetched.as_deref(), Some(l), reads_ahead, crate::options::get(crate::options::PREFETCH_YOUTUBE)))
+        {
+            let _ = self.prefetch.send(link.clone());
+            self.prefetched = Some(link);
+        }
         *lock(&self.shared.art) = art;
         Ok(Snapshot {
             activity,
@@ -989,6 +1003,38 @@ pub fn background(shared: &Shared, asked: &Receiver<Action>, tx: Sender<Msg>) {
     }
 }
 
+/// The prefetch lane: what's playing read ahead ([`Refresher::prefetch`]):
+/// its details (a YouTube video's, through yt-dlp, kept once read), once
+/// the user pauses, so its list opens at once. Of the videos asked for
+/// while waiting, only the last; nothing else waits in front of it.
+pub fn prefetch_lane(shared: &Shared, asked: &Receiver<String>) {
+    let tv = shared.tv();
+    while let Ok(first) = asked.recv() {
+        let link = asked.try_iter().last().unwrap_or(first);
+        if !shared.wait_idle() {
+            return;
+        }
+        // another came while waiting: that one
+        let link = asked.try_iter().last().unwrap_or(link);
+        // still worth it: the option on, and the app in front reads ahead
+        let pkg = lock(&shared.pkg).clone().unwrap_or_default();
+        let hook = crate::provider::for_package(&pkg).and_then(|p| p.details()).filter(|d| d.read_ahead());
+        if let (Some(d), true) = (hook, crate::options::get(crate::options::PREFETCH_YOUTUBE)) {
+            match d.details(&tv, &link) {
+                Ok(_) => crate::tlog!("{link}: details read ahead"),
+                Err(e) => crate::tlog!("{link}: details not read ahead: {e}"),
+            }
+        }
+    }
+}
+
+/// Whether to ask for `link`'s details to be read ahead: something's
+/// playing, it's not the one asked for last, its app reads ahead, and the
+/// option is on.
+pub fn wants_prefetch(last: Option<&str>, link: Option<&str>, reads_ahead: bool, on: bool) -> bool {
+    link.is_some_and(|l| last != Some(l)) && reads_ahead && on
+}
+
 /// After a push connection ends or can't be made, how long before trying
 /// that app again (Kodi not running, say).
 const PUSH_RETRY: Duration = Duration::from_secs(10);
@@ -1124,5 +1170,24 @@ mod tests {
         assert!(!super::system_wanted(true, true, Some(Duration::from_secs(4))));
         assert!(super::system_wanted(true, true, Some(Duration::from_secs(10))));
         assert!(super::system_wanted(true, true, None));
+    }
+}
+
+#[cfg(test)]
+mod read_ahead_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_video_is_read_ahead_once() {
+        let v = "https://www.youtube.com/watch?v=aaaaaaaaaaa";
+        assert!(wants_prefetch(None, Some(v), true, true));
+        // asked already
+        assert!(!wants_prefetch(Some(v), Some(v), true, true));
+        // another video
+        assert!(wants_prefetch(Some(v), Some("https://www.youtube.com/watch?v=bbbbbbbbbbb"), true, true));
+        // nothing playing; an app that doesn't read ahead (Kodi); the option off
+        assert!(!wants_prefetch(None, None, true, true));
+        assert!(!wants_prefetch(None, Some(v), false, true));
+        assert!(!wants_prefetch(None, Some(v), true, false));
     }
 }

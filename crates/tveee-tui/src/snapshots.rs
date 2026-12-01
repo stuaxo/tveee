@@ -1959,11 +1959,22 @@ fn listing_filters_as_you_type() {
     let (tx, rx) = std::sync::mpsc::channel();
     let h = Handle::new(tx, Arc::new(Mutex::new(Arc::new(kodi_paused()))));
     let mut a = app_with(kodi_paused(), vec![list]);
-    // chosen: the listing opens, and its rows are asked for (the first list)
+    // chosen in the commands: the listing opens, and its rows are asked
+    // for at once (the first list), a filter left from before cleared
     let (next, action) = super::overlays::choose(&list);
     assert_eq!(next, Overlay::Listing { id: "kodi.addons", mode: 0, sel: 0 });
     assert_eq!(action, Some(Action::Listing { id: "kodi.addons", args: vec!["installed".into()] }));
-    a.overlay = next;
+    a.listing.filter = "old".into();
+    a.open_palette();
+    for c in "add-ons".chars() {
+        let Overlay::Palette(sel) = a.overlay else { panic!("{:?}", a.overlay) };
+        a.palette_key(sel, KeyCode::Char(c), KeyModifiers::NONE, &h);
+    }
+    let Overlay::Palette(sel) = a.overlay else { panic!() };
+    a.palette_key(sel, KeyCode::Enter, KeyModifiers::NONE, &h);
+    assert_eq!(a.overlay, next);
+    assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![Action::Listing { id: "kodi.addons", args: vec!["installed".into()] }]);
+    assert!(a.listing.filter.is_empty());
     assert!(screen(&mut a, DESKTOP).contains("reading it from the TV"));
     let rows = vec![
         Row::new("c3lounge Radio      plugin.audio.c3lounge 1.0.0  Stream c3lounge Radio", ""),
@@ -2067,4 +2078,59 @@ fn watching_from_the_guide_keeps_it_open() {
     a.watch_channel(first.id, &h);
     assert_eq!(a.overlay, Overlay::Guide { tab: GuideTab::All, at: first.id });
     assert!(rx.try_iter().any(|x| x == Action::Watch(first.clone())));
+}
+
+/// Space on a link in the app's list: a menu, its title the link's, to open
+/// it or copy it, the whole address under them; typed into a filter, space
+/// is the filter's.
+#[test]
+fn a_links_menu() {
+    use tveee_core::more::Go;
+    let url = "https://hackaday.com/2026/11/30/a-rather-long-address-for-an-article-about-nugget-linux-on-vintage-apple-hardware/";
+    let mut st = kodi_artists();
+    if let Some(Ok(Some(mut l))) = st.list.as_deref().cloned() {
+        let it = &mut l.items[3];
+        (it.label, it.folder, it.go) = ("Hackaday article".into(), false, Go::Link(url.into()));
+        st.list = Some(Arc::new(Ok(Some(l))));
+    }
+    let (mut a, rx, h) = app_seeing(st);
+    // space on a folder (not a link), nothing typed: no menu
+    a.overlay = Overlay::List { sel: 0 };
+    a.list_key(0, KeyCode::Char(' '), KeyModifiers::NONE, &h);
+    assert!(!matches!(a.overlay, Overlay::LinkMenu { .. }));
+    a.list.filter.clear();
+    // space on the link: its menu, the list behind
+    a.overlay = Overlay::List { sel: 3 };
+    a.list_key(3, KeyCode::Char(' '), KeyModifiers::NONE, &h);
+    assert_eq!(a.overlay, Overlay::LinkMenu { sel: 3, at: 0 });
+    let s = screen(&mut a, DESKTOP);
+    assert!(s.contains(" Hackaday article ") && s.contains("Open") && s.contains("Copy link"), "{s}");
+    // the whole address, wrapped (every part of it there)
+    let shown: String = s.lines().map(|l| l.trim_matches(|c: char| c == '│' || c == ' ')).collect();
+    assert!(shown.contains(url), "{s}");
+    // ↓ ⏎: copied, back to the list
+    a.link_menu_key(3, 0, KeyCode::Down, &h);
+    assert_eq!(a.overlay, Overlay::LinkMenu { sel: 3, at: 1 });
+    a.link_menu_key(3, 1, KeyCode::Enter, &h);
+    assert!(a.note.starts_with("copied the link"), "{}", a.note);
+    assert_eq!(a.overlay, Overlay::List { sel: 3 });
+    // open (a click on it): the link goes to the app, as ⏎ in the list
+    a.list_key(3, KeyCode::Char(' '), KeyModifiers::NONE, &h);
+    screen(&mut a, DESKTOP);
+    let open = a.hits.iter().find(|(_, h)| *h == Hit::LinkChoice(0)).map(|(r, _)| *r).expect("open");
+    a.click(open.x + 1, open.y, &h);
+    assert!(rx.try_iter().any(|x| x == Action::ListGo(Go::Link(url.into()))));
+    // esc, and a click outside: back to the list
+    a.overlay = Overlay::LinkMenu { sel: 3, at: 0 };
+    a.link_menu_key(3, 0, KeyCode::Esc, &h);
+    assert_eq!(a.overlay, Overlay::List { sel: 3 });
+    a.overlay = Overlay::LinkMenu { sel: 3, at: 0 };
+    screen(&mut a, DESKTOP);
+    a.click(0, 0, &h);
+    assert_eq!(a.overlay, Overlay::List { sel: 3 });
+    // a filter typed: space is typed into it
+    a.list.filter = "hack".into();
+    a.list_key(3, KeyCode::Char(' '), KeyModifiers::NONE, &h);
+    assert_eq!(a.list.filter, "hack ");
+    assert!(!matches!(a.overlay, Overlay::LinkMenu { .. }));
 }

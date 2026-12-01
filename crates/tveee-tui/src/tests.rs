@@ -329,21 +329,30 @@ fn search_box_targets() {
     install_all();
     let s = searchables();
     // the app in front first, then the searchable ones
-    let t = search_targets(Some("com.netflix.ninja"), &s);
+    let t = search_targets(Some("com.netflix.ninja"), &s, true);
     let got: Vec<_> = t.iter().map(|t| (t.name.as_str(), t.method)).collect();
     assert_eq!(got, vec![("Netflix", "keys"), ("Kodi", "search"), ("YouTube", "results link")]);
     // a searchable app in front isn't listed twice
-    let t = search_targets(Some("org.xbmc.kodi"), &s);
+    let t = search_targets(Some("org.xbmc.kodi"), &s, true);
     assert_eq!(t.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["Kodi", "YouTube"]);
     // nothing to search on the home screen
-    let t = search_targets(Some("com.spocky.projengmenu"), &s);
+    let t = search_targets(Some("com.spocky.projengmenu"), &s, true);
     assert_eq!(t[0].name, "Kodi");
+    // an app whose search only plays (Philips' NetTV recommender): left
+    // out, even in front, unless the option's off
+    let with_player = search::parse_searchable(
+        "    org.xbmc.kodi/.XBMCSearchableActivity\n    org.droidtv.nettvrecommender/.NetTvRecommenderPlaybackActivity\n@@\n@@\n",
+        None,
+    );
+    let names = |t: Vec<SearchTarget>| t.into_iter().map(|t| t.package).collect::<Vec<_>>();
+    assert_eq!(names(search_targets(Some("org.droidtv.nettvrecommender"), &with_player, true)), ["org.xbmc.kodi"]);
+    assert_eq!(names(search_targets(None, &with_player, false)), ["org.xbmc.kodi", "org.droidtv.nettvrecommender"]);
 }
 
 #[test]
 fn search_box_keys() {
     install_all();
-    let t = search_targets(Some("com.netflix.ninja"), &searchables());
+    let t = search_targets(Some("com.netflix.ninja"), &searchables(), true);
     let none = KeyModifiers::NONE;
     let mut q = String::new();
     assert_eq!(search_key(0, KeyCode::Tab, none, &mut q, &t), (Overlay::Search(1), None));

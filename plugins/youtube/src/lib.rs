@@ -110,6 +110,10 @@ impl tveee_core::provider::Details for YouTube {
     fn details(&self, _tv: &Tv, link: &str) -> Result<Details> {
         details(link)
     }
+    // yt-dlp takes a few seconds; read once, kept a day
+    fn read_ahead(&self) -> bool {
+        true
+    }
 }
 
 /// JavaScript that hands the page `link` the way the app's Android side does:
@@ -527,9 +531,20 @@ fn chapter_id(c: &Chapter) -> String {
     format!("chapter:{}", c.start)
 }
 
+/// Whether `url` is YouTube's own (youtube.com and its subdomains, or a
+/// youtu.be short link): by its host, not what's in its path.
+pub fn is_youtube(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
+    let host = host.split(':').next().unwrap_or("").to_ascii_lowercase();
+    host == "youtube.com" || host.ends_with(".youtube.com") || host == "youtu.be"
+}
+
 /// The video's chapters (each seeks there; the one playing at `pos` marked),
-/// then where else it leads (the channel, links in its description). None
-/// when it has neither.
+/// then where else it leads: YouTube's own (the channel, other videos,
+/// playlists), then links elsewhere, each under its subheading. None when
+/// it has nothing.
 pub fn chapters_list(link: &str, d: &Details, pos: Option<f64>) -> Option<tveee_core::provider::ContextList> {
     use tveee_core::provider::{ContextList, ListItem};
     let mut items: Vec<ListItem> = d
@@ -544,21 +559,26 @@ pub fn chapters_list(link: &str, d: &Details, pos: Option<f64>) -> Option<tveee_
             go: Go::Seek(c.start),
         })
         .collect();
-    // the links (the chapters are in them too, as seeks: those are above)
-    items.extend(d.links.iter().filter(|l| !matches!(l.go, Go::Seek(_))).map(|l| {
+    // the links (the chapters are in them too, as seeks: those are above):
+    // YouTube's own, then the rest, each in the order the video gives them
+    let item = |l: &tveee_core::more::Link, section: &str| {
         let id = match &l.go {
             Go::Link(u) => format!("link:{u}"),
             Go::Seek(t) => format!("seek:{t}"),
         };
         ListItem {
-            section: Some("Links".into()),
+            section: Some(section.into()),
             id,
             label: l.label.strip_prefix("channel: ").map_or_else(|| l.label.clone(), |c| format!("{c} (channel)")),
             meta: None,
             folder: false,
             go: l.go.clone(),
         }
-    }));
+    };
+    let links: Vec<_> = d.links.iter().filter(|l| !matches!(l.go, Go::Seek(_))).collect();
+    let own = |l: &&tveee_core::more::Link| matches!(&l.go, Go::Link(u) if is_youtube(u));
+    items.extend(links.iter().filter(|l| own(l)).map(|l| item(l, "YouTube")));
+    items.extend(links.iter().filter(|l| !own(l)).map(|l| item(l, "Links")));
     if items.is_empty() {
         return None;
     }
@@ -656,17 +676,19 @@ mod tests {
                 Link { label: "chapter 1: Intro (0:00)".into(), go: Go::Seek(0.0) },
                 Link { label: "chapter 2: Could anybody do this? (0:54)".into(), go: Go::Seek(54.0) },
                 Link { label: "Claude Code".into(), go: Go::Link("https://claude.com".into()) },
+                Link { label: "Part two".into(), go: Go::Link("https://youtu.be/abcdefghijk".into()) },
             ],
             ..Details::default()
         };
         let link = "https://www.youtube.com/watch?v=aN-65z6bvKk";
         let l = chapters_list(link, &d, Some(60.0)).expect("a list");
-        // the chapters (seeking), then the links once each (no chapter twice)
+        // the chapters (seeking), then YouTube's links, then the others, once
+        // each (no chapter twice)
         let labels: Vec<&str> = l.items.iter().map(|i| i.label.as_str()).collect();
-        assert_eq!(labels, ["Intro", "Could anybody do this?", "RelfWolf (channel)", "Claude Code"]);
-        // two parts, with their subheadings
+        assert_eq!(labels, ["Intro", "Could anybody do this?", "RelfWolf (channel)", "Part two", "Claude Code"]);
+        // three parts, with their subheadings
         let parts: Vec<Option<&str>> = l.items.iter().map(|i| i.section.as_deref()).collect();
-        assert_eq!(parts, [Some("Chapters"), Some("Chapters"), Some("Links"), Some("Links")]);
+        assert_eq!(parts, [Some("Chapters"), Some("Chapters"), Some("YouTube"), Some("YouTube"), Some("Links")]);
         assert_eq!(l.items[1].go, Go::Seek(54.0));
         assert_eq!(l.items[1].meta.as_deref(), Some("0:54"));
         // the chapter playing at 1:00 is the second (no highlight: YouTube has none)
@@ -674,6 +696,29 @@ mod tests {
         assert_eq!(chapter_at(&d.chapters, 10.0), Some(0));
         // nothing to list
         assert!(chapters_list(link, &Details::default(), None).is_none());
+    }
+
+    #[test]
+    fn youtube_links_known_by_their_host() {
+        for u in [
+            "https://www.youtube.com/watch?v=aN-65z6bvKk",
+            "https://youtube.com/@RelfWolf",
+            "http://m.youtube.com/playlist?list=PL1",
+            "https://music.youtube.com/watch?v=x",
+            "https://youtu.be/abcdefghijk",
+            "https://WWW.YouTube.com:443/shorts/x",
+        ] {
+            assert!(is_youtube(u), "{u}");
+        }
+        for u in [
+            "https://claude.com",
+            "https://example.com/youtube.com/watch",
+            "https://notyoutube.com/x",
+            "https://youtube.com.evil.example/x",
+            "https://example.com/?r=https://youtu.be/x",
+        ] {
+            assert!(!is_youtube(u), "{u}");
+        }
     }
 
     use super::*;

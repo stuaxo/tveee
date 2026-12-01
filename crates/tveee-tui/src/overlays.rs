@@ -62,6 +62,12 @@ pub enum Overlay {
     /// Typing a search; N picks the app from `App::search_targets`.
     Search(usize),
     /// What to do with launcher row `sel` of `tab`; `at` is the highlighted choice.
+    /// The list pane's link menu: item `sel`'s (a link), choice `at` (open,
+    /// copy) highlighted; the list stays behind it.
+    LinkMenu {
+        sel: usize,
+        at: usize,
+    },
     AppActions {
         tab: AppTab,
         sel: usize,
@@ -93,13 +99,15 @@ pub struct SearchTarget {
 
 /// The apps to offer, `first` (the app in front, or the launcher's pick)
 /// leading, then everything with a proper search.
-pub fn search_targets(first: Option<&str>, searchable: &[search::Searchable]) -> Vec<SearchTarget> {
+pub fn search_targets(first: Option<&str>, searchable: &[search::Searchable], skip_playback: bool) -> Vec<SearchTarget> {
     let name = |pkg: &str| apps::by_package(pkg).map_or_else(|| pkg.to_string(), |a| list_name(a.name));
     let mut out: Vec<SearchTarget> = Vec::new();
     let pkgs = first.into_iter().map(str::to_string).chain(searchable.iter().map(|s| s.package.clone()));
+    // apps whose search only plays (the option on): not offered, even in front
+    let plays_only = |p: &str| skip_playback && searchable.iter().any(|s| s.package == p && s.playback_only);
     for p in pkgs {
         // home screens have nothing to search
-        if out.iter().any(|t| t.package == p) || apps::by_package(&p).is_some_and(|a| a.kind == apps::Kind::Launcher) {
+        if out.iter().any(|t| t.package == p) || apps::by_package(&p).is_some_and(|a| a.kind == apps::Kind::Launcher) || plays_only(&p) {
             continue;
         }
         out.push(SearchTarget { name: name(&p), method: search::method(searchable, &p), package: p });
@@ -225,6 +233,8 @@ pub fn overlay_key(overlay: Overlay, code: KeyCode, items: &[ActionDescriptor]) 
         Overlay::SaveLog => (Overlay::SaveLog, None),
         Overlay::Search(i) => (Overlay::Search(i), None),
         Overlay::AppActions { tab, sel, at } => (Overlay::AppActions { tab, sel, at }, None),
+        // handled by the menu itself (`App::link_menu_key`)
+        Overlay::LinkMenu { sel, at } => (Overlay::LinkMenu { sel, at }, None),
         // handled by App::guide_key
         Overlay::Guide { tab, at } => (Overlay::Guide { tab, at }, None),
         // handled by App::list_key
@@ -588,7 +598,7 @@ impl App {
     pub(super) fn open_search(&mut self, pkg: Option<String>) {
         let front = self.st.snap.as_ref().and_then(|s| s.focus.as_deref()).map(|f| f.split('/').next().unwrap_or(f).to_string());
         let first = pkg.or(front);
-        self.search_targets = search_targets(first.as_deref(), self.st.searchable_list());
+        self.search_targets = search_targets(first.as_deref(), self.st.searchable_list(), self.opt(tveee_core::options::SKIP_PLAYBACK_SEARCH));
         self.prompt.clear();
         self.overlay = Overlay::Search(0);
     }
@@ -614,6 +624,7 @@ impl App {
             Overlay::List { sel } => self.draw_list(f, sel),
             Overlay::Apps { tab, sel } => self.draw_apps(f, tab, sel, false),
             Overlay::AppActions { tab, sel, at } => self.draw_app_actions(f, tab, sel, at),
+            Overlay::LinkMenu { sel, at } => self.draw_link_menu(f, sel, at),
             Overlay::Search(at) => self.draw_search(f, at),
             Overlay::Prompt(id) => self.draw_prompt(f, id),
             Overlay::Palette(sel) => self.draw_palette(f, sel),
@@ -776,6 +787,14 @@ impl App {
     /// choosable row is, and the keys under them.
     fn options_tab(&self, plugins: bool, sel: usize) -> (Vec<Line<'static>>, Vec<usize>, Vec<Line<'static>>) {
         let dim = Style::new().fg(Color::DarkGray);
+        // the names' column: as wide as the longest, on both tabs alike
+        let w = tveee_core::options::OPTIONS
+            .iter()
+            .map(|o| o.label.chars().count())
+            .chain(self.plugins.states.iter().map(|p| p.name.chars().count()))
+            .max()
+            .unwrap_or(0)
+            .max(20);
         let mut body: Vec<Line> = Vec::new();
         let mut at: Vec<usize> = Vec::new();
         let foot: Vec<Line> = if plugins {
@@ -790,14 +809,14 @@ impl App {
                     Some(on) if on != p.enabled => "  (from the next start)".to_string(),
                     Some(_) => String::new(),
                 };
-                let line = Line::from(vec![Span::raw(format!(" {tick} {:<20}", p.name)), Span::styled(format!("  {}{note}", p.desc), dim)]);
+                let line = Line::from(vec![Span::raw(format!(" {tick} {:<w$}", p.name)), Span::styled(format!("  {}{note}", p.desc), dim)]);
                 at.push(body.len());
                 body.push(if i == sel { line.reversed() } else { line });
             }
             body.push(Line::default());
             body.push(Line::from(Span::styled(" built in (always on)", dim)));
             for p in self.plugins.states.iter().filter(|p| p.source == tveee_core::plugin::Source::Builtin) {
-                body.push(Line::from(Span::styled(format!(" [x] {:<20}  {}", p.name, p.desc), dim)));
+                body.push(Line::from(Span::styled(format!(" [x] {:<w$}  {}", p.name, p.desc), dim)));
             }
             vec![
                 Line::default(),
@@ -814,7 +833,7 @@ impl App {
                             if chosen { Span::styled(format!("‹{w}›"), Style::new().bold()) } else { Span::styled(format!(" {w} "), dim) }
                         };
                         Line::from(vec![
-                            Span::raw(format!("     {:<20}", o.label)),
+                            Span::raw(format!("     {:<w$}", o.label)),
                             word(off, !on),
                             Span::raw(" "),
                             word(yes, on),
@@ -823,7 +842,7 @@ impl App {
                     }
                     None => {
                         let tick = if on { "[x]" } else { "[ ]" };
-                        Line::from(vec![Span::raw(format!(" {tick} {:<20}", o.label)), Span::styled(format!("  {}", o.help), dim)])
+                        Line::from(vec![Span::raw(format!(" {tick} {:<w$}", o.label)), Span::styled(format!("  {}", o.help), dim)])
                     }
                 };
                 at.push(body.len());

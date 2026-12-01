@@ -301,6 +301,8 @@ fn event_loop(term: &mut DefaultTerminal, app: &mut App, events: &Receiver<CoreE
                     app.options_key(i, k.code);
                 } else if let Overlay::Guide { tab, at } = app.overlay {
                     app.guide_key(tab, at, k.code, k.modifiers, actions);
+                } else if let Overlay::LinkMenu { sel, at } = app.overlay {
+                    app.link_menu_key(sel, at, k.code, actions);
                 } else if let Overlay::List { sel } = app.overlay {
                     app.list_key(sel, k.code, k.modifiers, actions);
                 } else if let Overlay::Search(at) = app.overlay {
@@ -841,6 +843,11 @@ impl App {
                 let _ = actions.send(a);
             }
             (Overlay::Confirm { .. }, Overlay::None, None) => self.note = "cancelled".into(),
+            // a listing opened: its rows read now, the filter starting empty
+            (_, _, Some(a @ Action::Listing { .. })) => {
+                self.listing.filter.clear();
+                let _ = actions.send(a);
+            }
             _ => {}
         }
     }
@@ -992,6 +999,9 @@ impl App {
             (Overlay::Guide { .. }, Some(Hit::Popup)) => {}
             // clicking outside closes it
             (Overlay::Guide { .. }, _) => self.overlay = Overlay::None,
+            (Overlay::LinkMenu { sel, .. }, Some(Hit::LinkChoice(i))) => self.link_choice(sel, i, actions),
+            (Overlay::LinkMenu { .. }, Some(Hit::Popup)) => {}
+            (Overlay::LinkMenu { sel, .. }, _) => self.overlay = Overlay::List { sel },
             (Overlay::List { .. }, Some(Hit::ListRow(i))) => self.list_choose(i, actions),
             (Overlay::List { .. }, Some(Hit::Crumb(i))) => self.list_crumb(i, actions),
             (Overlay::List { .. }, Some(Hit::Popup)) => {}

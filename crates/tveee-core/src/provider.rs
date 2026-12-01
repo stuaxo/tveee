@@ -208,6 +208,12 @@ pub trait Channels {
 pub trait Details {
     /// Details for the link `Provider::watch_link` made for what's on.
     fn details(&self, tv: &crate::tv::Tv, link: &str) -> Result<crate::more::Details>;
+    /// Worth reading ahead, in the background, when what's playing changes
+    /// (slow to read, and kept once read: YouTube's, through yt-dlp), so its
+    /// list opens at once (the option [`crate::options::PREFETCH_YOUTUBE`]).
+    fn read_ahead(&self) -> bool {
+        false
+    }
 }
 
 /// A place in an app to come back to: opening `link` in the app gets there.

@@ -15,14 +15,14 @@ expression: s
 │ Options   Plugins                                                                                                    │
 │                                                                                                                      │
 │ vendor                                                                                                               │
-│ [x] philips               Philips TV features via the JointSpace API  (auto)                                         │
-│ [x] kodi                  Kodi: what it's playing, exact seeking                                                     │
-│ [ ] youtube               the YouTube app: what's on, search  (auto)                                                 │
+│ [x] philips                                   Philips TV features via the JointSpace API  (auto)                     │
+│ [x] kodi                                      Kodi: what it's playing, exact seeking                                 │
+│ [ ] youtube                                   the YouTube app: what's on, search  (auto)                             │
 │                                                                                                                      │
 │ built in (always on)                                                                                                 │
-│ [x] apps                  launching and managing Android apps                                                        │
-│ [x] media                 playback keys, volume and mute                                                             │
-│ [x] power                 sleep, wake, reboot, shutdown                                                              │
+│ [x] apps                                      launching and managing Android apps                                    │
+│ [x] media                                     playback keys, volume and mute                                         │
+│ [x] power                                     sleep, wake, reboot, shutdown                                          │
 │                                                                                                                      │
 │space toggles  a: auto (found on the TV)  tab: options                                                                │
 │changes apply at once (auto: from the next start)                                                                     │
