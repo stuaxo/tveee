@@ -87,6 +87,7 @@ const OK: u32 = 23;
 /// How long a page or its highlight gets to change, and how often it's asked.
 const SETTLE: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(300);
+const READY: Duration = Duration::from_millis(1500);
 /// Arrow presses at most on the way to an entry.
 const PRESSES: u32 = 40;
 /// A read in the background is going.
@@ -297,17 +298,23 @@ pub fn walk(tv: &Tv, id: &str) -> Result<()> {
     failed("couldn't get the TV's highlight to it: nothing chosen")
 }
 
-/// Wait (a while) for another page than `before` to have drawn.
-fn moved_from(tv: &Tv, before: Option<&Page>) -> Result<()> {
+/// Wait (a while) for the TV to leave `before`, and for the page it comes
+/// to, if it's one with a list, to have drawn. Whether it left.
+fn moved_from(tv: &Tv, before: Option<&Page>) -> Result<bool> {
     let until = Instant::now() + SETTLE;
+    let mut left = false;
     while Instant::now() < until {
         std::thread::sleep(POLL);
         let url = crate::iplayer::page(tv)?.unwrap_or_default();
-        if Page::of(&url).as_ref() != before && highlight(&url).is_some() {
+        let now = Page::of(&url);
+        left = now.as_ref() != before;
+        if left && (now.is_none() || highlight(&url).is_some()) {
+            // it takes keys a moment after it has drawn
+            std::thread::sleep(READY);
             break;
         }
     }
-    Ok(())
+    Ok(left)
 }
 
 /// Do what the list's item `id` says: go back, or walk to the entry and
@@ -316,12 +323,13 @@ pub fn choose(tv: &Tv, id: &str) -> Result<String> {
     let before = crate::iplayer::page(tv)?.as_deref().and_then(Page::of);
     if id == BACK {
         tv.keyevent(KEY_BACK)?;
-        moved_from(tv, before.as_ref())?;
-        return Ok("went back".into());
+        return if moved_from(tv, before.as_ref())? { Ok("went back".into()) } else { failed("pressed back, but the TV stayed on the page") };
     }
     walk(tv, id)?;
     tv.keyevent(OK)?;
-    moved_from(tv, before.as_ref())?;
+    if !moved_from(tv, before.as_ref())? {
+        return failed("pressed OK on it, but the TV stayed on the page: choose it again");
+    }
     let name = before.and_then(|p| kept(tv, &p)).and_then(|k| k.cards.into_iter().find(|c| c.id == id)).map_or_else(|| id.to_string(), |c| c.label);
     Ok(format!("chose {}", name.chars().take(50).collect::<String>()))
 }
