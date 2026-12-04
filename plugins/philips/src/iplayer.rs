@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use tveee_core::error::{Error, Result, failed};
 use tveee_core::more::Go;
 use tveee_core::provider::{ContextList, ListItem, ListPlace};
+use tveee_core::store;
 use tveee_core::tv::Tv;
 use tveee_core::tvlogs::log_time;
 
@@ -28,6 +29,8 @@ const LEFT: u32 = 21;
 const RIGHT: u32 = 22;
 const OK: u32 = 23;
 
+/// What the store keeps the profiles as.
+const SOURCE: &str = "iplayer-profiles";
 /// The profiles as last read, left to right: the dump takes the TV several
 /// seconds at best, and they don't move. Kept for next time too
 /// ([`remembered`]).
@@ -264,36 +267,28 @@ fn page(tv: &Tv) -> Result<Option<String>> {
     Ok(last_page(&log).map(str::to_string))
 }
 
-/// A line a profile: its id, a tab, its name.
-pub fn format_profiles(found: &[Profile]) -> String {
-    found.iter().map(|p| format!("{}\t{}\n", p.id, p.name.replace(['\t', '\n'], " "))).collect()
+/// The profiles as the store keeps them.
+fn to_items(found: &[Profile]) -> Vec<store::Item> {
+    found.iter().map(|p| store::Item { ident: p.id.clone(), section: String::new(), label: p.name.clone(), meta: None }).collect()
 }
 
-/// [`format_profiles`]' lines.
-pub fn parse_profiles(text: &str) -> Vec<Profile> {
-    text.lines().filter_map(|l| l.split_once('\t')).map(|(id, name)| Profile { id: id.into(), name: name.into(), focused: false }).collect()
-}
-
-fn cache(tv: &Tv) -> Option<std::path::PathBuf> {
-    tveee_core::plugin::cache_path(&tv.ip).map(|p| p.with_extension("iplayer"))
+fn from_items(items: Vec<store::Item>) -> Vec<Profile> {
+    items.into_iter().map(|i| Profile { id: i.ident, name: i.label, focused: false }).collect()
 }
 
 /// The profiles read last, this time or before.
 fn remembered(tv: &Tv) -> Vec<Profile> {
     let mut seen = lock(&SEEN);
     if seen.is_empty() {
-        *seen = cache(tv).and_then(|f| std::fs::read_to_string(f).ok()).map(|t| parse_profiles(&t)).unwrap_or_default();
+        *seen = store::open().and_then(|mut db| store::load_items(&mut db, &tv.ip, SOURCE)).map(from_items).unwrap_or_default();
     }
     seen.clone()
 }
 
 fn remember(tv: &Tv, found: &[Profile]) {
     *lock(&SEEN) = found.to_vec();
-    if let Some(f) = cache(tv) {
-        if let Some(dir) = f.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(f, format_profiles(found));
+    if let Err(e) = store::open().and_then(|mut db| store::save_items(&mut db, &tv.ip, SOURCE, &to_items(found))) {
+        tveee_core::tlog!("iPlayer: profiles not saved: {e}");
     }
 }
 
@@ -493,7 +488,7 @@ mod tests {
 
     #[test]
     fn remembers_the_profiles_in_order() {
-        let found = parse_profiles(&format_profiles(&profiles(DUMP)));
+        let found = from_items(to_items(&profiles(DUMP)));
         let seen: Vec<(&str, &str)> = found.iter().map(|p| (p.id.as_str(), p.name.as_str())).collect();
         assert_eq!(seen, [("avatar-d35883dc-6216", "Ann"), ("avatar-2250331", "Bo & Co")]);
     }
