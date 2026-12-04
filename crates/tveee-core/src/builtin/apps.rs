@@ -565,6 +565,22 @@ fn is_front(target: &str, front: &str, hosted: Option<&str>) -> bool {
     front == pkg || hosted.is_some_and(|h| by_package(pkg).is_some_and(|a| a.name == h))
 }
 
+/// The package of the app called `name` that `host` is showing: apps with
+/// no process or window of their own, only an entry (the NetTV web apps).
+pub fn hosted_by(host: &str, name: &str) -> Option<&'static str> {
+    all().iter().find(|a| a.name == name && a.target != "@home" && a.package() != host).map(App::package)
+}
+
+/// [`hosted_by`], asking the TV what `host` is showing; None when it hosts
+/// nothing, or the TV can't say.
+pub fn hosted(tv: &Tv, host: &str) -> Option<&'static str> {
+    if !crate::nowplaying::has_namer(host) {
+        return None;
+    }
+    let (name, _) = crate::nowplaying::named(tv, host, None)?;
+    hosted_by(host, &name)
+}
+
 /// If `app` is on already, what to say instead of starting it: starting it
 /// again, or even bringing it to the front, can lose its place (a NetTV
 /// wrapper reloads its page). None when it isn't, or the TV can't say.
@@ -958,6 +974,14 @@ mod tests {
         assert!(is_front("netflix", "some.browser", Some("Netflix")));
         assert!(!is_front("kodi", "some.browser", Some("Netflix")));
         assert!(!is_front("unknown.package", "some.browser", Some("Netflix")));
+    }
+
+    #[test]
+    fn finds_the_app_a_host_shows() {
+        assert_eq!(super::hosted_by("some.browser", "Netflix"), Some("com.netflix.ninja"));
+        // not itself, nor a name no app has
+        assert_eq!(super::hosted_by("com.netflix.ninja", "Netflix"), None);
+        assert_eq!(super::hosted_by("some.browser", "Nothing"), None);
     }
 
     #[test]

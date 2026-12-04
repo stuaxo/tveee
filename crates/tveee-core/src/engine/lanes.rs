@@ -320,7 +320,11 @@ pub fn send_running(tv: &Tv, tx: &Sender<Msg>) {
     let cmd = format!("ps -A -o NAME; echo @@; {}", apps::PERSISTENT_CMD);
     if let Ok(out) = tv.shell(&[&cmd]) {
         let (ps, pers) = out.split_once("@@").unwrap_or((&out, ""));
-        let _ = tx.send(Msg::Running(apps::running(ps), apps::persistent(pers)));
+        let mut running = apps::running(ps);
+        // and what a running host shows (iPlayer, in the NetTV browser)
+        let hosted: Vec<&str> = running.iter().filter_map(|p| apps::hosted(tv, p)).collect();
+        running.extend(hosted.into_iter().map(str::to_string));
+        let _ = tx.send(Msg::Running(running, apps::persistent(pers)));
     }
 }
 
@@ -578,6 +582,10 @@ impl Refresher {
         };
         let asking =
             pkg.as_deref().filter(|_| awake).and_then(crate::provider::for_package).and_then(|pr| pr.player()).and_then(crate::provider::Player::asking);
+        let hosted = pkg.as_deref().filter(|_| awake).and_then(|p| {
+            let (_, _, who) = self.named.as_ref().filter(|(n, ..)| n == p)?;
+            apps::hosted_by(p, &who.as_ref()?.0).map(str::to_string)
+        });
         let activity = activity.map(|a| nowplaying::keep_title(self.last_activity.as_ref(), a));
         self.last_activity.clone_from(&activity);
         // something new playing whose details are slow to read (a YouTube
@@ -607,6 +615,7 @@ impl Refresher {
             panels,
             list_place,
             asking,
+            hosted,
         })
     }
 }
@@ -750,6 +759,11 @@ impl Actor {
                 format!("brought {} to the front", app_name(apps::pkg_of(&target)))
             }
             Action::Close(pkg) => {
+                // an app shown by another closes with its host
+                let front = lock(&self.shared.pkg).clone();
+                if let Some(host) = front.filter(|f| apps::hosted(&self.tv, f) == Some(pkg.as_str())) {
+                    self.tv.shell(&["am", "force-stop", &host])?;
+                }
                 self.tv.shell(&["am", "force-stop", &pkg])?;
                 let _ = self.reads.send(Action::CheckRunning);
                 format!("closed {}", app_name(&pkg))

@@ -740,10 +740,10 @@ impl App {
             }
             Input::OpenApps => {
                 // start on the app that's in front, if it's in the list
-                let pkg = self.st.snap.as_ref().and_then(|s| s.focus.as_deref()).map(|f| f.split('/').next().unwrap_or(f));
+                let pkg = self.st.snap.as_ref().and_then(launcher::front_app);
                 let tab = self.apps_tab;
                 let rows = tab_list(self.st.apps_list(), tab);
-                let now = rows.iter().position(|a| Some(a.package.as_str()) == pkg);
+                let now = rows.iter().position(|a| Some(a.package.as_str()) == pkg.as_deref());
                 self.overlay = Overlay::Apps { tab, sel: now.unwrap_or(0) };
                 let _ = actions.send(Action::CheckRunning);
             }

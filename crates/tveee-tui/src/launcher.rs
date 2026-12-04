@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// The package of the app that's on: the one in front, or the one it's
+/// showing (iPlayer, in the NetTV browser).
+pub(super) fn front_app(s: &tveee_core::engine::Snapshot) -> Option<String> {
+    s.hosted.clone().or_else(|| s.focus.as_deref().map(|f| f.split('/').next().unwrap_or(f).to_string()))
+}
+
 /// Something the launcher's actions pop-up offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppChoice {
@@ -131,7 +137,7 @@ impl App {
 
     /// The launcher pop-up; `behind` another pop-up it's dimmed and inert.
     pub(super) fn draw_apps(&mut self, f: &mut Frame, tab: AppTab, sel: usize, behind: bool) {
-        let pkg = self.st.snap.as_ref().and_then(|s| s.focus.as_deref()).map(|f| f.split('/').next().unwrap_or(f).to_string());
+        let pkg = self.st.snap.as_ref().and_then(front_app);
         let all = self.st.apps_list();
         let list = tab_list(all, tab);
         let show_pkgs = tveee_core::options::get(tveee_core::options::SHOW_PACKAGES);
