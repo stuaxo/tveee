@@ -660,6 +660,13 @@ impl Actor {
 
     /// Carry out one action; returns status-line feedback.
     pub fn act(&mut self, a: Action, tx: &Sender<Msg>) -> Result<String> {
+        // on already: starting it again could lose its place
+        if let Action::Launch(target) | Action::Front(target) = &a
+            && let Some(note) = apps::already_on(&self.tv, target)
+        {
+            let _ = tx.send(Msg::Unchanged(note));
+            return Ok(String::new());
+        }
         Ok(match a {
             Action::Favourite(ch, on) => {
                 let Some(p) = live_provider() else { return Err(crate::error::Error::Failed("no live TV here".into())) };

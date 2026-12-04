@@ -560,6 +560,11 @@ impl App {
             CoreEvent::Note(n) => self.note = n,
             // the action didn't happen: show what's really on
             CoreEvent::Failed => self.settling = None,
+            // nothing was sent: no change to wait for
+            CoreEvent::Unchanged(n) => {
+                self.settling = None;
+                self.note = n;
+            }
             CoreEvent::Preview(p) => {
                 let picker = self.picker.get_or_insert_with(ratatui_image::picker::Picker::halfblocks);
                 if let Some(img) = image::RgbImage::from_raw(p.width, p.height, p.rgb) {

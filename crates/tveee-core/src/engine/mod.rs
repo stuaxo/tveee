@@ -214,6 +214,8 @@ pub enum Msg {
     /// A seek landed here (seconds), so the bar can move before the next refresh.
     Seeked(f64, Instant),
     Failed(String),
+    /// An action found nothing to do: why, for the status line.
+    Unchanged(String),
     /// The launcher's rows (fetched once).
     Apps(Vec<Entry>),
     /// The apps with a proper search (fetched once).
