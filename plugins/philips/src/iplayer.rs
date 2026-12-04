@@ -34,10 +34,6 @@ const OK: u32 = 23;
 static SEEN: Mutex<Vec<Profile>> = Mutex::new(Vec::new());
 /// Seconds the TV gets to dump the screen: it can hang for minutes.
 const DUMP_LIMIT: u32 = 60;
-/// The home screen's cards, and when they were read.
-static CARDS: Mutex<Option<(Instant, Vec<browse::Card>)>> = Mutex::new(None);
-/// How long they're taken as still what's there.
-const CARDS_KEPT: Duration = Duration::from_secs(600);
 /// Held while the screen is read: two dumps at once fail.
 static DUMP: Mutex<()> = Mutex::new(());
 /// What the log being followed last said; None when it isn't followed.
@@ -307,23 +303,10 @@ fn dump(tv: &Tv) -> Result<String> {
     tv.shell(&[&format!("timeout {DUMP_LIMIT} uiautomator dump {FILE} >/dev/null 2>&1 && cat {FILE}; rm -f {FILE}")])
 }
 
-/// The home screen's list: the cards read lately if the highlighted one is
-/// among them, else read off the screen.
-fn programmes(tv: &Tv, highlighted: Option<&str>) -> Result<ContextList> {
+/// [`dump`], once any read already going is done.
+pub(crate) fn dump_screen(tv: &Tv) -> Result<String> {
     let _one = lock(&DUMP);
-    let kept = lock(&CARDS).clone().filter(|(at, cards)| at.elapsed() < CARDS_KEPT && highlighted.is_none_or(|h| cards.iter().any(|c| c.id == h)));
-    let found = match kept {
-        Some((_, cards)) => cards,
-        None => {
-            let found = browse::cards(&dump(tv)?);
-            if found.is_empty() {
-                return failed("couldn't read the programmes off the screen (the TV may be busy): open the list again to retry");
-            }
-            *lock(&CARDS) = Some((Instant::now(), found.clone()));
-            found
-        }
-    };
-    Ok(browse::to_list(&found, highlighted))
+    dump(tv)
 }
 
 /// Whether the profiles read before will do for the list: there are some,
@@ -353,11 +336,11 @@ fn read_screen(tv: &Tv, usable: impl Fn(&[Profile]) -> bool) -> Result<Vec<Profi
 pub fn place(tv: &Tv) -> Result<Option<ListPlace>> {
     let Some(url) = page(tv)? else { return Ok(None) };
     let (key, highlighted) = match selection(&url) {
-        Some(h) => (KEY, h),
-        None if browse::home(&url) => (browse::KEY, url.split_once('#').map(|(_, f)| f)),
+        Some(h) => (KEY.to_string(), h),
+        None if browse::home(&url) => (browse::key(tv), url.split_once('#').map(|(_, f)| f)),
         None => return Ok(None),
     };
-    Ok(Some(ListPlace { key: key.into(), focus_id: highlighted.unwrap_or_default().into(), ..Default::default() }))
+    Ok(Some(ListPlace { key, focus_id: highlighted.unwrap_or_default().into(), ..Default::default() }))
 }
 
 /// The profiles as a list.
@@ -380,7 +363,7 @@ pub fn list(tv: &Tv) -> Result<Option<ContextList>> {
     let Some(url) = page(tv)? else { return Ok(None) };
     let Some(highlighted) = selection(&url) else {
         let highlighted = url.split_once('#').map(|(_, f)| f);
-        return if browse::home(&url) { programmes(tv, highlighted).map(Some) } else { Ok(None) };
+        return if browse::home(&url) { browse::list(tv, highlighted).map(Some) } else { Ok(None) };
     };
     // those read before will do if the highlighted one is among them
     let mut found = read_screen(tv, |seen| will_do(seen, highlighted))?;

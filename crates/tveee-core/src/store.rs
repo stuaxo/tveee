@@ -1,5 +1,6 @@
-//! tveee's local cache of what it reads from TVs (the programme guide and
-//! its descriptions so far), in SQLite through Diesel.
+//! tveee's local cache of what it reads from TVs (the programme guide, its
+//! descriptions, and lists read off an app's screen), in SQLite through
+//! Diesel.
 //!
 //! Everything here is a copy of something on a TV, kept with where it came
 //! from (`source`, e.g. the broadcast guide) and when it was read
@@ -46,6 +47,19 @@ mod schema {
     }
 
     diesel::table! {
+        /// A list read off an app's screen, in its order.
+        items (tv, source, position) {
+            tv -> Text,
+            source -> Text,
+            position -> Integer,
+            ident -> Text,
+            section -> Text,
+            label -> Text,
+            meta -> Nullable<Text>,
+        }
+    }
+
+    diesel::table! {
         /// When each kind of data was last read from a source.
         fetches (tv, source, what) {
             tv -> Text,
@@ -56,7 +70,7 @@ mod schema {
     }
 }
 
-use schema::{descriptions, events, fetches};
+use schema::{descriptions, events, fetches, items};
 
 const CREATE: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS events (
@@ -67,6 +81,10 @@ const CREATE: &[&str] = &[
         tv TEXT NOT NULL, source TEXT NOT NULL, channel INTEGER NOT NULL, start BIGINT NOT NULL,
         info TEXT NOT NULL,
         PRIMARY KEY (tv, source, channel, start))",
+    "CREATE TABLE IF NOT EXISTS items (
+        tv TEXT NOT NULL, source TEXT NOT NULL, position INTEGER NOT NULL, ident TEXT NOT NULL,
+        section TEXT NOT NULL, label TEXT NOT NULL, meta TEXT,
+        PRIMARY KEY (tv, source, position))",
     "CREATE TABLE IF NOT EXISTS fetches (
         tv TEXT NOT NULL, source TEXT NOT NULL, what TEXT NOT NULL, at BIGINT NOT NULL,
         PRIMARY KEY (tv, source, what))",
@@ -92,6 +110,29 @@ struct DescriptionRow {
     channel: i32,
     start: i64,
     info: String,
+}
+
+#[derive(Queryable, Selectable, Insertable)]
+#[diesel(table_name = items)]
+struct ItemRow {
+    tv: String,
+    source: String,
+    position: i32,
+    ident: String,
+    section: String,
+    label: String,
+    meta: Option<String>,
+}
+
+/// An entry of a list read off an app's screen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    /// The app's id for it.
+    pub ident: String,
+    /// The heading it's under.
+    pub section: String,
+    pub label: String,
+    pub meta: Option<String>,
 }
 
 #[derive(Insertable)]
@@ -121,7 +162,7 @@ fn open_at(path: &str) -> Result<SqliteConnection> {
         .map_err(db_err)?;
     if version != SCHEMA {
         // only copies of what's on TVs: start again rather than migrate
-        for table in ["events", "descriptions", "fetches"] {
+        for table in ["events", "descriptions", "items", "fetches"] {
             diesel::sql_query(format!("DROP TABLE IF EXISTS {table}")).execute(&mut c).map_err(db_err)?;
         }
         diesel::sql_query(format!("PRAGMA user_version = {SCHEMA}")).execute(&mut c).map_err(db_err)?;
@@ -225,12 +266,57 @@ pub fn load_descriptions(c: &mut SqliteConnection, tv: &str, source: &str) -> Re
     Ok(rows.into_iter().map(|r| ((r.channel as u32, r.start), r.info)).collect())
 }
 
+/// Replace `source`'s list for TV `tv` with `list`, noting when.
+pub fn save_items(c: &mut SqliteConnection, tv: &str, source: &str, list: &[Item]) -> Result<()> {
+    c.transaction(|c| {
+        diesel::delete(items::table.filter(items::tv.eq(tv).and(items::source.eq(source)))).execute(c)?;
+        for (chunk, from) in list.chunks(BATCH).zip((0..).step_by(BATCH)) {
+            let rows: Vec<ItemRow> = chunk
+                .iter()
+                .zip(from..)
+                .map(|(i, position)| ItemRow {
+                    tv: tv.into(),
+                    source: source.into(),
+                    position,
+                    ident: i.ident.clone(),
+                    section: i.section.clone(),
+                    label: i.label.clone(),
+                    meta: i.meta.clone(),
+                })
+                .collect();
+            diesel::insert_into(items::table).values(&rows).execute(c)?;
+        }
+        mark_fetched(c, tv, source, "items")?;
+        Ok(())
+    })
+    .map_err(|e: diesel::result::Error| db_err(e))
+}
+
+/// `source`'s list for TV `tv`, in its order.
+pub fn load_items(c: &mut SqliteConnection, tv: &str, source: &str) -> Result<Vec<Item>> {
+    let rows: Vec<ItemRow> =
+        items::table.filter(items::tv.eq(tv).and(items::source.eq(source))).order(items::position).select(ItemRow::as_select()).load(c).map_err(db_err)?;
+    Ok(rows.into_iter().map(|r| Item { ident: r.ident, section: r.section, label: r.label, meta: r.meta }).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn ev(channel: u32, start: i64, title: &str) -> Event {
         Event { channel, title: title.into(), start, end: start + 60, genre: Some(6), info: None }
+    }
+
+    #[test]
+    fn keeps_a_screen_list_in_order() {
+        let mut c = open_at(":memory:").unwrap();
+        let item = |ident: &str| Item { ident: ident.into(), section: "S".into(), label: ident.to_uppercase(), meta: None };
+        save_items(&mut c, "tv1", "app", &[item("b"), item("a")]).unwrap();
+        save_items(&mut c, "tv2", "app", &[item("x")]).unwrap();
+        assert_eq!(load_items(&mut c, "tv1", "app").unwrap(), [item("b"), item("a")]);
+        assert!(fetched_at(&mut c, "tv1", "app", "items").unwrap().is_some());
+        save_items(&mut c, "tv1", "app", &[item("c")]).unwrap();
+        assert_eq!(load_items(&mut c, "tv1", "app").unwrap(), [item("c")]);
     }
 
     #[test]

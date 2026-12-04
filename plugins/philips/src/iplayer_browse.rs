@@ -3,11 +3,140 @@
 //! `<row's id>:<programme>:<row>:<column>` (the featured ones at the top:
 //! `hero:<programme>:<column>:card`), which is also what the page's address
 //! says is highlighted; a row's heading is `<row's id>_title`.
+//! The dump can take a loaded TV most of a minute, so the list is kept
+//! (`tveee_core::store`): shown at once, and read again in the background
+//! when it's getting old.
 //! Only read: choosing a programme presses nothing yet.
 
 use crate::iplayer::attribute;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tveee_core::error::{Result, failed};
 use tveee_core::more::Go;
 use tveee_core::provider::{ContextList, ListItem};
+use tveee_core::store;
+use tveee_core::tv::Tv;
+
+/// What the store keeps it as.
+const SOURCE: &str = "iplayer";
+/// Read again when older than this (seconds)...
+const OLD: i64 = 600;
+/// ...or than this when the highlighted card isn't in it.
+const MISSING: i64 = 60;
+
+/// The cards, and when they were read (seconds since 1970).
+#[derive(Debug, Clone)]
+struct Kept {
+    at: i64,
+    cards: Vec<Card>,
+}
+
+static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+/// A read in the background is going, or one began this lately.
+static READING: AtomicBool = AtomicBool::new(false);
+static TRIED: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or_default())
+}
+
+/// The cards kept, from memory or else the store.
+fn kept(tv: &Tv) -> Option<Kept> {
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    if kept.is_none() {
+        *kept = load(tv).ok().flatten();
+    }
+    kept.clone()
+}
+
+fn load(tv: &Tv) -> Result<Option<Kept>> {
+    let mut db = store::open()?;
+    let Some(at) = store::fetched_at(&mut db, &tv.ip, SOURCE, "items")? else { return Ok(None) };
+    let cards: Vec<Card> = store::load_items(&mut db, &tv.ip, SOURCE)?
+        .into_iter()
+        .filter_map(|i| {
+            let (_, row, column) = card_id(&i.ident)?;
+            Some(Card { id: i.ident, section: i.section, label: i.label, meta: i.meta, at: (row, column) })
+        })
+        .collect();
+    Ok((!cards.is_empty()).then_some(Kept { at, cards }))
+}
+
+/// Keep `cards`, read just now.
+pub fn keep(tv: &Tv, cards: &[Card]) {
+    let items: Vec<store::Item> =
+        cards.iter().map(|c| store::Item { ident: c.id.clone(), section: c.section.clone(), label: c.label.clone(), meta: c.meta.clone() }).collect();
+    if let Err(e) = store::open().and_then(|mut db| store::save_items(&mut db, &tv.ip, SOURCE, &items)) {
+        tveee_core::tlog!("iPlayer: programmes not saved: {e}");
+    }
+    *KEPT.lock().unwrap_or_else(PoisonError::into_inner) = Some(Kept { at: now(), cards: cards.to_vec() });
+}
+
+fn read(tv: &Tv) -> Result<Vec<Card>> {
+    let found = cards(&crate::iplayer::dump_screen(tv)?);
+    if found.is_empty() {
+        return failed("couldn't read the programmes off the screen (the TV may be busy): open the list again to retry");
+    }
+    keep(tv, &found);
+    Ok(found)
+}
+
+/// Whether a list read `age` seconds ago wants reading again.
+fn stale(age: i64, highlighted_missing: bool) -> bool {
+    age > OLD || (highlighted_missing && age > MISSING)
+}
+
+fn read_behind(tv: &Tv) {
+    let mut tried = TRIED.lock().unwrap_or_else(PoisonError::into_inner);
+    // one at a time, and a TV that couldn't isn't asked again at once
+    if tried.is_some_and(|t| t.elapsed() < Duration::from_secs(120)) || READING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    *tried = Some(Instant::now());
+    let tv = Tv { ip: tv.ip.clone() };
+    std::thread::spawn(move || {
+        if let Err(e) = read(&tv) {
+            tveee_core::tlog!("iPlayer: programmes not read again: {e}");
+        }
+        READING.store(false, Ordering::SeqCst);
+    });
+}
+
+/// The list's key: another one each time it's been read, so that an open
+/// list takes up the new one.
+pub fn key(tv: &Tv) -> String {
+    format!("{KEY}@{}", kept(tv).map_or(0, |k| k.at))
+}
+
+/// The home screen's list, `highlighted` being the page's: what's kept (read
+/// again behind it if old), else read now.
+pub fn list(tv: &Tv, highlighted: Option<&str>) -> Result<ContextList> {
+    let Some(had) = kept(tv) else {
+        let found = read(tv)?;
+        let mut l = to_list(&found, highlighted);
+        l.key = key(tv);
+        return Ok(l);
+    };
+    let age = now() - had.at;
+    if stale(age, highlighted.is_some_and(|h| !had.cards.iter().any(|c| c.id == h))) {
+        read_behind(tv);
+    }
+    let mut l = to_list(&had.cards, highlighted);
+    l.key = format!("{KEY}@{}", had.at);
+    if age > OLD {
+        l.title = format!("iPlayer (read {} ago)", ago(age));
+    }
+    Ok(l)
+}
+
+fn ago(seconds: i64) -> String {
+    match seconds {
+        s if s < 3600 => format!("{} min", s / 60),
+        s if s < 86400 => format!("{} h", s / 3600),
+        s => format!("{} days", s / 86400),
+    }
+}
 
 /// An item's link: this, then the card's id.
 pub const LINK: &str = "iplayer-card:";
@@ -148,6 +277,13 @@ mod tests {
             ]
         );
         assert_eq!(to_list(&found, Some("editorial:b00mx9xb:1:1")).at, Some(3));
+    }
+
+    #[test]
+    fn knows_when_to_read_again() {
+        assert!(!stale(30, true) && !stale(300, false));
+        assert!(stale(90, true) && stale(700, false));
+        assert_eq!((ago(700), ago(7200), ago(200_000)), ("11 min".into(), "2 h".into(), "2 days".into()));
     }
 
     #[test]
