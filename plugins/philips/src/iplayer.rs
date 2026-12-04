@@ -6,7 +6,8 @@
 //! While the browser is in front the ui follows that log ([`follow`]): the
 //! screen is noticed as it comes up, and the names are read ready for it
 //! (or, with the option, the highlighted profile is opened as iPlayer
-//! starts).
+//! starts). The same list shows the home screen's programmes there
+//! ([`crate::iplayer_browse`]).
 
 use std::io::BufRead;
 use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
@@ -14,8 +15,11 @@ use std::time::{Duration, Instant};
 use tveee_core::error::{Error, Result, failed};
 use tveee_core::more::Go;
 use tveee_core::provider::{ContextList, ListItem, ListPlace};
+use tveee_core::store;
 use tveee_core::tv::Tv;
 use tveee_core::tvlogs::log_time;
+
+use crate::iplayer_browse as browse;
 
 const SELECTION: &str = "/iplayer/account/manage/selection";
 /// An item's link: this, then the profile's id.
@@ -25,12 +29,14 @@ const LEFT: u32 = 21;
 const RIGHT: u32 = 22;
 const OK: u32 = 23;
 
+/// What the store keeps the profiles as.
+const SOURCE: &str = "iplayer-profiles";
 /// The profiles as last read, left to right: the dump takes the TV several
 /// seconds at best, and they don't move. Kept for next time too
 /// ([`remembered`]).
 static SEEN: Mutex<Vec<Profile>> = Mutex::new(Vec::new());
 /// Seconds the TV gets to dump the screen: it can hang for minutes.
-const DUMP_LIMIT: u32 = 30;
+const DUMP_LIMIT: u32 = 60;
 /// Held while the screen is read: two dumps at once fail.
 static DUMP: Mutex<()> = Mutex::new(());
 /// What the log being followed last said; None when it isn't followed.
@@ -76,7 +82,8 @@ pub fn selection(url: &str) -> Option<Option<&str>> {
     page.split('?').next()?.ends_with(SELECTION).then_some(fragment)
 }
 
-fn attribute(node: &str, name: &str) -> Option<String> {
+/// Attribute `name` of a dump's `<node ...`.
+pub(crate) fn attribute(node: &str, name: &str) -> Option<String> {
     let value = node.split_once(&format!(" {name}=\""))?.1.split('"').next()?;
     Some(value.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&"))
 }
@@ -260,37 +267,41 @@ fn page(tv: &Tv) -> Result<Option<String>> {
     Ok(last_page(&log).map(str::to_string))
 }
 
-/// A line a profile: its id, a tab, its name.
-pub fn format_profiles(found: &[Profile]) -> String {
-    found.iter().map(|p| format!("{}\t{}\n", p.id, p.name.replace(['\t', '\n'], " "))).collect()
+/// The profiles as the store keeps them.
+fn to_items(found: &[Profile]) -> Vec<store::Item> {
+    found.iter().map(|p| store::Item { ident: p.id.clone(), section: String::new(), label: p.name.clone(), meta: None }).collect()
 }
 
-/// [`format_profiles`]' lines.
-pub fn parse_profiles(text: &str) -> Vec<Profile> {
-    text.lines().filter_map(|l| l.split_once('\t')).map(|(id, name)| Profile { id: id.into(), name: name.into(), focused: false }).collect()
-}
-
-fn cache(tv: &Tv) -> Option<std::path::PathBuf> {
-    tveee_core::plugin::cache_path(&tv.ip).map(|p| p.with_extension("iplayer"))
+fn from_items(items: Vec<store::Item>) -> Vec<Profile> {
+    items.into_iter().map(|i| Profile { id: i.ident, name: i.label, focused: false }).collect()
 }
 
 /// The profiles read last, this time or before.
 fn remembered(tv: &Tv) -> Vec<Profile> {
     let mut seen = lock(&SEEN);
     if seen.is_empty() {
-        *seen = cache(tv).and_then(|f| std::fs::read_to_string(f).ok()).map(|t| parse_profiles(&t)).unwrap_or_default();
+        *seen = store::open().and_then(|mut db| store::load_items(&mut db, &tv.ip, SOURCE)).map(from_items).unwrap_or_default();
     }
     seen.clone()
 }
 
 fn remember(tv: &Tv, found: &[Profile]) {
     *lock(&SEEN) = found.to_vec();
-    if let Some(f) = cache(tv) {
-        if let Some(dir) = f.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(f, format_profiles(found));
+    if let Err(e) = store::open().and_then(|mut db| store::save_items(&mut db, &tv.ip, SOURCE, &to_items(found))) {
+        tveee_core::tlog!("iPlayer: profiles not saved: {e}");
     }
+}
+
+/// Android's accessibility dump of the screen (hold [`DUMP`]).
+fn dump(tv: &Tv) -> Result<String> {
+    const FILE: &str = "/sdcard/tveee-ui.xml";
+    tv.shell(&[&format!("timeout {DUMP_LIMIT} uiautomator dump {FILE} >/dev/null 2>&1 && cat {FILE}; rm -f {FILE}")])
+}
+
+/// [`dump`], once any read already going is done.
+pub(crate) fn dump_screen(tv: &Tv) -> Result<String> {
+    let _one = lock(&DUMP);
+    dump(tv)
 }
 
 /// Whether the profiles read before will do for the list: there are some,
@@ -308,9 +319,7 @@ fn read_screen(tv: &Tv, usable: impl Fn(&[Profile]) -> bool) -> Result<Vec<Profi
     if usable(&seen) {
         return Ok(seen);
     }
-    const FILE: &str = "/sdcard/tveee-ui.xml";
-    let dump = tv.shell(&[&format!("timeout {DUMP_LIMIT} uiautomator dump {FILE} >/dev/null 2>&1 && cat {FILE}; rm -f {FILE}")])?;
-    let found = profiles(&dump);
+    let found = profiles(&dump(tv)?);
     if found.is_empty() {
         return failed("couldn't read the profiles off the screen (the TV may be busy): open the list again to retry");
     }
@@ -318,11 +327,15 @@ fn read_screen(tv: &Tv, usable: impl Fn(&[Profile]) -> bool) -> Result<Vec<Profi
     Ok(found)
 }
 
-/// Where the list is: on the profile screen, with what's highlighted.
+/// Where the list is: on the profile or home screen, with what's highlighted.
 pub fn place(tv: &Tv) -> Result<Option<ListPlace>> {
-    let url = page(tv)?;
-    let Some(highlighted) = url.as_deref().and_then(selection) else { return Ok(None) };
-    Ok(Some(ListPlace { key: KEY.into(), focus_id: highlighted.unwrap_or_default().into(), ..Default::default() }))
+    let Some(url) = page(tv)? else { return Ok(None) };
+    let (key, highlighted) = match selection(&url) {
+        Some(h) => (KEY.to_string(), h),
+        None if browse::home(&url) => (browse::key(tv), url.split_once('#').map(|(_, f)| f)),
+        None => return Ok(None),
+    };
+    Ok(Some(ListPlace { key, focus_id: highlighted.unwrap_or_default().into(), ..Default::default() }))
 }
 
 /// The profiles as a list.
@@ -340,10 +353,14 @@ pub fn to_list(found: &[Profile]) -> ContextList {
     }
 }
 
-/// The list, when the profile screen is up.
+/// The list, when the profile screen or the home screen is up.
 pub fn list(tv: &Tv) -> Result<Option<ContextList>> {
     let Some(url) = page(tv)? else { return Ok(None) };
-    let Some(highlighted) = selection(&url) else { return Ok(None) };
+    let Some(highlighted) = selection(&url) else {
+        let highlighted = url.split_once('#').map(|(_, f)| f);
+        return if browse::home(&url) { browse::list(tv, highlighted).map(Some) } else { Ok(None) };
+    };
+    // those read before will do if the highlighted one is among them
     let mut found = read_screen(tv, |seen| will_do(seen, highlighted))?;
     if let Some(h) = highlighted {
         found.iter_mut().for_each(|p| p.focused = p.id == h);
@@ -360,6 +377,9 @@ pub fn steps(found: &[Profile], from: &str, id: &str) -> Option<(u32, usize)> {
 
 /// Choose the profile an item's link names; None: not one of these links.
 pub fn choose(tv: &Tv, link: &str) -> Option<Result<String>> {
+    if link.starts_with(browse::LINK) {
+        return Some(Ok("choosing a programme isn't built yet: pick it with the TV's remote, or remote mode".into()));
+    }
     link.strip_prefix(LINK).map(|id| walk_to(tv, id))
 }
 
@@ -468,7 +488,7 @@ mod tests {
 
     #[test]
     fn remembers_the_profiles_in_order() {
-        let found = parse_profiles(&format_profiles(&profiles(DUMP)));
+        let found = from_items(to_items(&profiles(DUMP)));
         let seen: Vec<(&str, &str)> = found.iter().map(|p| (p.id.as_str(), p.name.as_str())).collect();
         assert_eq!(seen, [("avatar-d35883dc-6216", "Ann"), ("avatar-2250331", "Bo & Co")]);
     }

@@ -5,6 +5,7 @@
 
 pub mod ambilight;
 pub mod iplayer;
+pub mod iplayer_browse;
 pub mod nettv;
 
 use tveee_core::Ctx;
