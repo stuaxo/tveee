@@ -325,8 +325,8 @@ crates beyond std.
   - `t`: the list the app in front shows (Kodi's folder or add-on listing,
     following Kodi's highlight; YouTube's chapters and links, following the
     chapter playing; iPlayer's profiles while it asks who's watching, which
-    opens by itself; on its home screen, the programmes under their headings,
-    to read only so far); ⏎ opens a folder, plays, seeks to the chapter, or
+    opens by itself; on its other pages, the programmes or episodes under their
+    headings, with the way back); ⏎ opens a folder, plays, seeks to the chapter, or
     chooses the profile. The *iPlayer profile page* option can instead open
     the highlighted profile as iPlayer starts.
   - The log (`:` then "log"): select whole lines (shift+↑↓, `v`, or the

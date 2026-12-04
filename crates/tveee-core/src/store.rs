@@ -19,7 +19,7 @@ use diesel::sqlite::SqliteConnection;
 use std::collections::HashMap;
 
 /// Bump when the tables change: the database is then rebuilt.
-const SCHEMA: i32 = 2;
+const SCHEMA: i32 = 3;
 
 mod schema {
     diesel::table! {
@@ -56,6 +56,8 @@ mod schema {
             section -> Text,
             label -> Text,
             meta -> Nullable<Text>,
+            line -> Integer,
+            across -> Integer,
         }
     }
 
@@ -84,6 +86,7 @@ const CREATE: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS items (
         tv TEXT NOT NULL, source TEXT NOT NULL, position INTEGER NOT NULL, ident TEXT NOT NULL,
         section TEXT NOT NULL, label TEXT NOT NULL, meta TEXT,
+        line INTEGER NOT NULL, across INTEGER NOT NULL,
         PRIMARY KEY (tv, source, position))",
     "CREATE TABLE IF NOT EXISTS fetches (
         tv TEXT NOT NULL, source TEXT NOT NULL, what TEXT NOT NULL, at BIGINT NOT NULL,
@@ -122,6 +125,8 @@ struct ItemRow {
     section: String,
     label: String,
     meta: Option<String>,
+    line: i32,
+    across: i32,
 }
 
 /// An entry of a list read off an app's screen.
@@ -133,6 +138,8 @@ pub struct Item {
     pub section: String,
     pub label: String,
     pub meta: Option<String>,
+    /// Where it is on the screen: lower is greater, then further right.
+    pub at: (u32, u32),
 }
 
 #[derive(Insertable)]
@@ -282,6 +289,8 @@ pub fn save_items(c: &mut SqliteConnection, tv: &str, source: &str, list: &[Item
                     section: i.section.clone(),
                     label: i.label.clone(),
                     meta: i.meta.clone(),
+                    line: i.at.0 as i32,
+                    across: i.at.1 as i32,
                 })
                 .collect();
             diesel::insert_into(items::table).values(&rows).execute(c)?;
@@ -296,7 +305,7 @@ pub fn save_items(c: &mut SqliteConnection, tv: &str, source: &str, list: &[Item
 pub fn load_items(c: &mut SqliteConnection, tv: &str, source: &str) -> Result<Vec<Item>> {
     let rows: Vec<ItemRow> =
         items::table.filter(items::tv.eq(tv).and(items::source.eq(source))).order(items::position).select(ItemRow::as_select()).load(c).map_err(db_err)?;
-    Ok(rows.into_iter().map(|r| Item { ident: r.ident, section: r.section, label: r.label, meta: r.meta }).collect())
+    Ok(rows.into_iter().map(|r| Item { ident: r.ident, section: r.section, label: r.label, meta: r.meta, at: (r.line as u32, r.across as u32) }).collect())
 }
 
 #[cfg(test)]
@@ -310,7 +319,7 @@ mod tests {
     #[test]
     fn keeps_a_screen_list_in_order() {
         let mut c = open_at(":memory:").unwrap();
-        let item = |ident: &str| Item { ident: ident.into(), section: "S".into(), label: ident.to_uppercase(), meta: None };
+        let item = |ident: &str| Item { ident: ident.into(), section: "S".into(), label: ident.to_uppercase(), meta: None, at: (1, 2) };
         save_items(&mut c, "tv1", "app", &[item("b"), item("a")]).unwrap();
         save_items(&mut c, "tv2", "app", &[item("x")]).unwrap();
         assert_eq!(load_items(&mut c, "tv1", "app").unwrap(), [item("b"), item("a")]);
