@@ -609,7 +609,9 @@ pub const LINK_CHOICES: [&str; 2] = ["Open", "Copy link"];
 impl App {
     /// List item `sel`'s link, if it's one (its title and address).
     pub(super) fn list_link(&self, sel: usize) -> Option<(String, String)> {
-        let item = self.list_ok()?.items.get(sel)?;
+        let list = self.list_ok()?;
+        // a profile is chosen on the screen: it has no link to open or copy
+        let item = list.items.get(sel).filter(|_| list.kind != "profiles")?;
         match &item.go {
             tveee_core::more::Go::Link(url) if !item.folder => Some((item.label.clone(), url.clone())),
             _ => None,
