@@ -173,7 +173,8 @@ fn open_cmd(tv: &Tv, args: &[String]) -> Result<String> {
 /// running: Unavailable, said. Running with no socket: the firmware doesn't
 /// let its WebView be debugged.
 fn socket(tv: &Tv) -> Result<String> {
-    let out = tv.shell(&[&format!("pidof {NETTV_BROWSER}; echo @@; grep devtools_remote /proc/net/unix")]).unwrap_or_default();
+    // (`true`: no socket makes grep fail, which mustn't lose the pids)
+    let out = tv.shell(&[&format!("pidof {NETTV_BROWSER}; echo @@; grep devtools_remote /proc/net/unix; true")])?;
     let (pids, unix) = out.split_once("@@").unwrap_or((&out, ""));
     if pids.trim().is_empty() {
         return Err(Error::Unavailable("the NetTV browser isn't running (open a NetTV app, or 'tveee nettv-open <url>')".into()));
