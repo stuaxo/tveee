@@ -26,8 +26,11 @@ const RIGHT: u32 = 22;
 const OK: u32 = 23;
 
 /// The profiles as last read, left to right: the dump takes the TV several
-/// seconds, and they don't move.
+/// seconds at best, and they don't move. Kept for next time too
+/// ([`remembered`]).
 static SEEN: Mutex<Vec<Profile>> = Mutex::new(Vec::new());
+/// Seconds the TV gets to dump the screen: it can hang for minutes.
+const DUMP_LIMIT: u32 = 30;
 /// Held while the screen is read: two dumps at once fail.
 static DUMP: Mutex<()> = Mutex::new(());
 /// What the log being followed last said; None when it isn't followed.
@@ -224,7 +227,7 @@ pub fn follow(tv: &Tv, changed: &dyn Fn(&str), go: &dyn Fn() -> bool) -> Result<
                     _ => {
                         // read the names ready for the list, once the page
                         // has drawn them (it highlights one): not before
-                        let drawn = selection(&pages.url).flatten().is_some_and(|h| !lock(&SEEN).iter().any(|p| p.id == h));
+                        let drawn = selection(&pages.url).flatten().is_some_and(|h| !remembered(tv).iter().any(|p| p.id == h));
                         if drawn {
                             let tv = Tv { ip: tv.ip.clone() };
                             std::thread::spawn(move || {
@@ -257,20 +260,54 @@ fn page(tv: &Tv) -> Result<Option<String>> {
     Ok(last_page(&log).map(str::to_string))
 }
 
+/// A line a profile: its id, a tab, its name.
+pub fn format_profiles(found: &[Profile]) -> String {
+    found.iter().map(|p| format!("{}\t{}\n", p.id, p.name.replace(['\t', '\n'], " "))).collect()
+}
+
+/// [`format_profiles`]' lines.
+pub fn parse_profiles(text: &str) -> Vec<Profile> {
+    text.lines().filter_map(|l| l.split_once('\t')).map(|(id, name)| Profile { id: id.into(), name: name.into(), focused: false }).collect()
+}
+
+fn cache(tv: &Tv) -> Option<std::path::PathBuf> {
+    tveee_core::plugin::cache_path(&tv.ip).map(|p| p.with_extension("iplayer"))
+}
+
+/// The profiles read last, this time or before.
+fn remembered(tv: &Tv) -> Vec<Profile> {
+    let mut seen = lock(&SEEN);
+    if seen.is_empty() {
+        *seen = cache(tv).and_then(|f| std::fs::read_to_string(f).ok()).map(|t| parse_profiles(&t)).unwrap_or_default();
+    }
+    seen.clone()
+}
+
+fn remember(tv: &Tv, found: &[Profile]) {
+    *lock(&SEEN) = found.to_vec();
+    if let Some(f) = cache(tv) {
+        if let Some(dir) = f.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(f, format_profiles(found));
+    }
+}
+
 /// The profiles: those already read if `usable`, else read off the screen
 /// (waiting for a read already going, which may do).
 fn read_screen(tv: &Tv, usable: impl Fn(&[Profile]) -> bool) -> Result<Vec<Profile>> {
     let _one = lock(&DUMP);
-    let seen = lock(&SEEN).clone();
+    let seen = remembered(tv);
     if usable(&seen) {
         return Ok(seen);
     }
     const FILE: &str = "/sdcard/tveee-ui.xml";
-    let dump = tv.shell(&[&format!("uiautomator dump {FILE} >/dev/null 2>&1 && cat {FILE}; rm -f {FILE}")])?;
+    let dump = tv.shell(&[&format!("timeout {DUMP_LIMIT} uiautomator dump {FILE} >/dev/null 2>&1 && cat {FILE}; rm -f {FILE}")])?;
     let found = profiles(&dump);
-    if !found.is_empty() {
-        lock(&SEEN).clone_from(&found);
+    if found.is_empty() {
+        return failed("couldn't read the profiles off the screen (the TV may be busy): open the list again to retry");
     }
+    remember(tv, &found);
     Ok(found)
 }
 
@@ -330,7 +367,7 @@ fn highlighted(tv: &Tv) -> Result<Option<String>> {
 
 fn walk_to(tv: &Tv, id: &str) -> Result<String> {
     let at = highlighted(tv)?;
-    let mut found = lock(&SEEN).clone();
+    let mut found = remembered(tv);
     let mut way = at.as_deref().and_then(|from| steps(&found, from, id));
     // not read yet, or the log doesn't say: look
     if way.is_none() {
@@ -347,6 +384,8 @@ fn walk_to(tv: &Tv, id: &str) -> Result<String> {
         let until = Instant::now() + Duration::from_secs(10);
         while highlighted(tv)?.as_deref() != Some(id) {
             if Instant::now() >= until {
+                // they may have changed: read them afresh next time
+                remember(tv, &[]);
                 return failed("the TV's highlight didn't get to that profile: nothing chosen");
             }
             std::thread::sleep(Duration::from_millis(300));
@@ -406,6 +445,13 @@ mod tests {
         // the TV's clock a few seconds behind the line it logged is fine
         assert!(fresh(100, 96) && fresh(100, 120) && fresh(86390, 5));
         assert!(!fresh(100, 200) && !fresh(200, 100));
+    }
+
+    #[test]
+    fn remembers_the_profiles_in_order() {
+        let found = parse_profiles(&format_profiles(&profiles(DUMP)));
+        let seen: Vec<(&str, &str)> = found.iter().map(|p| (p.id.as_str(), p.name.as_str())).collect();
+        assert_eq!(seen, [("avatar-d35883dc-6216", "Ann"), ("avatar-2250331", "Bo & Co")]);
     }
 
     #[test]
