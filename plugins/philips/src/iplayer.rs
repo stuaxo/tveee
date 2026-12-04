@@ -40,6 +40,11 @@ static OPENED: Mutex<Option<u32>> = Mutex::new(None);
 const STARTING: u32 = 45;
 /// Older than this, an arrival read from the log's past isn't acted on.
 const FRESH: u32 = 30;
+/// Still on the profile page this long when its profile was to be opened:
+/// that didn't happen, so ask after all.
+const GIVE_UP: Duration = Duration::from_secs(8);
+/// The arrival the list is being held back for, and since when.
+static HELD: Mutex<Option<(u32, Instant)>> = Mutex::new(None);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -151,7 +156,21 @@ fn opens_current() -> bool {
 pub fn asking() -> Option<String> {
     let live = lock(&LIVE);
     let (at, starting) = live.as_ref()?.arrived?;
-    (!(starting && opens_current())).then(|| format!("{KEY}@{at}"))
+    let held = starting && opens_current() && {
+        let mut held = lock(&HELD);
+        if held.is_none_or(|(a, _)| a != at) {
+            *held = Some((at, Instant::now()));
+        }
+        held.is_some_and(|(_, since)| since.elapsed() < GIVE_UP)
+    };
+    (!held).then(|| format!("{KEY}@{at}"))
+}
+
+/// Whether a page that came up at `at` is recent at `clock` (both seconds
+/// since midnight). The clock is read in whole seconds and may be a little
+/// behind the log: "just after now" is recent too.
+fn fresh(at: u32, clock: u32) -> bool {
+    since(at, clock) <= FRESH || since(clock, at) <= FRESH
 }
 
 /// Follow the browser's page log until `go` says to stop, calling `changed`
@@ -159,16 +178,18 @@ pub fn asking() -> Option<String> {
 pub fn follow(tv: &Tv, changed: &dyn Fn(&str), go: &dyn Fn() -> bool) -> Result<()> {
     // the pages so far, read whole: streamed, the log's past comes in fits
     // and starts, and part of it would pass for where the browser is
-    let past = tv.shell(&["date +%T; logcat -b main -v time -d -s BrowserViewClient | grep 'onPageFinished' | tail -n 40; true"])?;
-    let now = past.lines().next().and_then(clock_of).unwrap_or_default();
+    // (the time last: reading the log takes the TV seconds)
+    let past = tv.shell(&["logcat -b main -v time -d -s BrowserViewClient | grep 'onPageFinished' | tail -n 40; date +%T"])?;
+    let now = past.lines().last().and_then(clock_of).unwrap_or_default();
+    let past: Vec<&str> = past.lines().filter(|l| log_time(l).is_some()).collect();
     let began = Instant::now();
     let mut pages = Pages::default();
     let mut news = false;
-    for line in past.lines().skip(1) {
+    for line in &past {
         news |= pages.read(line);
     }
     // then what comes after it
-    let from = past.lines().skip(1).filter_map(log_time).last().map_or_else(|| "1".to_string(), str::to_string);
+    let from = past.last().and_then(|l| log_time(l)).map_or_else(|| "1".to_string(), str::to_string);
     let mut child = tv.stream_adb(&["logcat", "-b", "main", "-v", "time", "-T", &from, "-s", "BrowserViewClient"])?;
     let Some(out) = child.stdout.take() else { return failed("can't read the TV's log") };
     let (tx, rx) = mpsc::channel();
@@ -194,7 +215,7 @@ pub fn follow(tv: &Tv, changed: &dyn Fn(&str), go: &dyn Fn() -> bool) -> Result<
                 }
                 let clock = (now + u32::try_from(began.elapsed().as_secs()).unwrap_or_default()) % 86400;
                 match (pages.arrived, pages.to_open().filter(|_| opens_current())) {
-                    (Some((at, _)), Some(_)) if since(at, clock) <= FRESH && lock(&OPENED).replace(at) != Some(at) => {
+                    (Some((at, _)), Some(_)) if fresh(at, clock) && lock(&OPENED).replace(at) != Some(at) => {
                         if let Err(e) = tv.keyevent(OK) {
                             break Err(e);
                         }
@@ -380,6 +401,9 @@ mod tests {
         assert_eq!((p.arrived.map(|a| a.1), p.to_open()), (Some(false), None));
         assert!(!p.read("--------- beginning of main"));
         assert_eq!(since(86390, 5), 15);
+        // the TV's clock a few seconds behind the line it logged is fine
+        assert!(fresh(100, 96) && fresh(100, 120) && fresh(86390, 5));
+        assert!(!fresh(100, 200) && !fresh(200, 100));
     }
 
     #[test]
