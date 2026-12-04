@@ -51,7 +51,7 @@ pub const PLAYER: &[PlayerKey] = &[
     pk(&[KeyCode::Char('?')], "?", Input::ToggleHelp, "all keys (this)"),
     pk(&[KeyCode::Char('a')], "a", Input::OpenApps, "launch an app (the launcher)"),
     pk(&[KeyCode::Char('g')], "g", Input::OpenGuide, "the live TV guide"),
-    pk(&[KeyCode::Char('t')], "t", Input::OpenList, "the app's list: Kodi's library, YouTube's chapters and links"),
+    pk(&[KeyCode::Char('t')], "t", Input::OpenList, "the app's list: Kodi's library, YouTube's chapters, iPlayer's profiles"),
     pk(&[KeyCode::Char('/')], "/", Input::OpenSearch, "search the app in front"),
     pk(&[KeyCode::Char(',')], ",", Input::OpenOptions, "options"),
     pk(&[KeyCode::Char('z')], "z", Input::ToggleVisualiser, "music visualiser on/off (Kodi, while it plays music)"),

@@ -481,6 +481,26 @@ fn palette_pages_and_ends() {
 }
 
 #[test]
+fn a_question_on_the_tv_opens_the_list() {
+    let mut st = kodi_paused();
+    if let Some(s) = st.snap.as_mut() {
+        s.asking = Some("who@1".into());
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = Handle::new(tx, Arc::new(Mutex::new(Arc::new(st.clone()))));
+    let mut a = app(st);
+    // from the launcher too: the app may just have been started there
+    a.overlay = Overlay::Apps { tab: AppTab::Known, sel: 0 };
+    a.list_ask(&handle);
+    assert!(matches!(a.overlay, Overlay::List { .. }));
+    assert!(rx.try_iter().any(|x| x == Action::LoadList));
+    // closed by hand: the same question doesn't bring it back
+    a.close_list(&handle);
+    a.list_ask(&handle);
+    assert_eq!(a.overlay, Overlay::None);
+}
+
+#[test]
 fn load_hidden_and_system_watched() {
     // load & memory off: not on the top line
     let (tx, rx) = std::sync::mpsc::channel();

@@ -541,6 +541,8 @@ impl App {
                     // while an action settles the latest snapshot is only
                     // shown once the action has got there
                     Change::Snapshot => {
+                        let engine = self.engine.clone();
+                        self.list_ask(&engine);
                         let snap = self.st.snap.as_ref();
                         let headline = snap.and_then(|s| s.activity.as_ref()).map(Activity::headline);
                         if let Some(st) = &mut self.settling {

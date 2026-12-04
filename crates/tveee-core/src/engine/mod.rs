@@ -200,6 +200,9 @@ pub struct Snapshot {
     /// Where the app's list is (which list, and its highlighted row), while
     /// the list pane is open and the app can say.
     pub list_place: Option<crate::provider::ListPlace>,
+    /// A question the app has on screen that its list answers
+    /// ([`crate::provider::Player::asking`]).
+    pub asking: Option<String>,
 }
 
 /// The package of the app in front in a snapshot.

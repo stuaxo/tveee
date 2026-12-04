@@ -69,6 +69,8 @@ pub fn list_matches(label: &str, filter: &str) -> bool {
 /// The list pane's own state.
 #[derive(Default)]
 pub struct ListPane {
+    /// The question the list was last opened for ([`Snapshot::asking`]).
+    pub(super) asked: Option<String>,
     /// The trail to the list shown (its breadcrumbs).
     pub crumbs: Vec<Crumb>,
     /// A location being typed (^L), if one is.
@@ -110,6 +112,27 @@ impl App {
         let _ = actions.send(Action::WatchList(true));
         let _ = actions.send(Action::LoadList);
         self.list.watching = true;
+    }
+
+    /// Open the list when the app in front asks something it answers
+    /// (iPlayer's "who's watching?"), once each time it asks, and close it
+    /// when the question has gone. It takes the launcher's place (the app
+    /// may just have been started from it), but not another pop-up's, nor
+    /// in remote mode, where the keys are the TV's.
+    pub(super) fn list_ask(&mut self, actions: &Handle) {
+        let asking = self.st.snap.as_ref().and_then(|s| s.asking.clone());
+        if asking == self.list.asked {
+            return;
+        }
+        match (&asking, self.overlay) {
+            (Some(_), Overlay::None | Overlay::Apps { .. }) if self.mode != Mode::Remote => self.open_list(actions),
+            // already open (the app's list): read what it asks
+            (Some(_), Overlay::List { .. }) => _ = actions.send(Action::LoadList),
+            (Some(_), _) => return,
+            (None, Overlay::List { .. }) if self.list_ok().is_some_and(|l| l.kind == "profiles") => self.close_list(actions),
+            (None, _) => {}
+        }
+        self.list.asked = asking;
     }
 
     pub(super) fn close_list(&mut self, actions: &Handle) {
@@ -609,7 +632,9 @@ pub const LINK_CHOICES: [&str; 2] = ["Open", "Copy link"];
 impl App {
     /// List item `sel`'s link, if it's one (its title and address).
     pub(super) fn list_link(&self, sel: usize) -> Option<(String, String)> {
-        let item = self.list_ok()?.items.get(sel)?;
+        let list = self.list_ok()?;
+        // a profile is chosen on the screen: it has no link to open or copy
+        let item = list.items.get(sel).filter(|_| list.kind != "profiles")?;
         match &item.go {
             tveee_core::more::Go::Link(url) if !item.folder => Some((item.label.clone(), url.clone())),
             _ => None,

@@ -4,6 +4,7 @@
 //! enabled when the Philips system service package is installed.
 
 pub mod ambilight;
+pub mod iplayer;
 pub mod nettv;
 
 use tveee_core::Ctx;

@@ -420,6 +420,30 @@ impl tveee_core::provider::Provider for NetTv {
 }
 
 impl tveee_core::provider::Player for NetTv {
+    // iPlayer's "who's watching" screen
+    fn has_list(&self) -> bool {
+        true
+    }
+    fn list_place(&self, tv: &Tv) -> Outcome<Option<tveee_core::provider::ListPlace>> {
+        super::iplayer::place(tv).into()
+    }
+    fn asking(&self) -> Option<String> {
+        super::iplayer::asking()
+    }
+    // the pages the browser loads, as its log says them
+    fn watch(&self, tv: &Tv, changed: &dyn Fn(&str), go: &dyn Fn() -> bool) -> Outcome<()> {
+        super::iplayer::follow(tv, changed, go).into()
+    }
+    fn list(&self, tv: &Tv) -> Outcome<tveee_core::provider::ContextList> {
+        match super::iplayer::list(tv) {
+            Ok(l) => l.map_or(Outcome::Fallback, Outcome::Handled),
+            Err(e) => Err(e).into(),
+        }
+    }
+    fn go(&self, tv: &Tv, to: &tveee_core::more::Go) -> Outcome<String> {
+        let tveee_core::more::Go::Link(link) = to else { return Outcome::Fallback };
+        super::iplayer::choose(tv, link).map_or(Outcome::Fallback, Into::into)
+    }
     // no video (a menu, the portal): what Android's media session says
     fn playing(&self, tv: &Tv) -> Outcome<Playing> {
         match with_browser(tv, |c| c.eval(PLAYING_EXPR)) {
