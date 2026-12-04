@@ -427,6 +427,13 @@ impl tveee_core::provider::Player for NetTv {
     fn list_place(&self, tv: &Tv) -> Outcome<Option<tveee_core::provider::ListPlace>> {
         super::iplayer::place(tv).into()
     }
+    fn asking(&self) -> Option<String> {
+        super::iplayer::asking()
+    }
+    // the pages the browser loads, as its log says them
+    fn watch(&self, tv: &Tv, changed: &dyn Fn(&str), go: &dyn Fn() -> bool) -> Outcome<()> {
+        super::iplayer::follow(tv, changed, go).into()
+    }
     fn list(&self, tv: &Tv) -> Outcome<tveee_core::provider::ContextList> {
         match super::iplayer::list(tv) {
             Ok(l) => l.map_or(Outcome::Fallback, Outcome::Handled),

@@ -3,10 +3,15 @@
 //! profile is highlighted (the address's `#avatar-<id>`), and Android's
 //! accessibility dump has the names. Choosing one walks the highlight there
 //! with the arrows, and presses OK only once the log says it arrived.
+//! While the browser is in front the ui follows that log ([`follow`]): the
+//! screen is noticed as it comes up, and the names are read ready for it
+//! (or, with the option, the highlighted profile is opened as iPlayer
+//! starts).
 
-use std::sync::Mutex;
+use std::io::BufRead;
+use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
-use tveee_core::error::{Result, failed};
+use tveee_core::error::{Error, Result, failed};
 use tveee_core::more::Go;
 use tveee_core::provider::{ContextList, ListItem, ListPlace};
 use tveee_core::tv::Tv;
@@ -22,6 +27,22 @@ const OK: u32 = 23;
 /// The profiles as last read, left to right: the dump takes the TV several
 /// seconds, and they don't move.
 static SEEN: Mutex<Vec<Profile>> = Mutex::new(Vec::new());
+/// Held while the screen is read: two dumps at once fail.
+static DUMP: Mutex<()> = Mutex::new(());
+/// What the log being followed last said; None when it isn't followed.
+static LIVE: Mutex<Option<Pages>> = Mutex::new(None);
+/// The arrival OK was last pressed for.
+static OPENED: Mutex<Option<u32>> = Mutex::new(None);
+
+/// iPlayer's profile page this soon after its start link: it's starting,
+/// not being asked to change profile.
+const STARTING: u32 = 45;
+/// Older than this, an arrival read from the log's past isn't acted on.
+const FRESH: u32 = 30;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// A profile on the screen.
 #[derive(Debug, Clone, PartialEq)]
@@ -72,19 +93,151 @@ pub fn profiles(dump: &str) -> Vec<Profile> {
         .collect()
 }
 
+/// Seconds since midnight in a `logcat -v time` line (or `date +%T`).
+pub fn clock_of(line: &str) -> Option<u32> {
+    let time = line.split_whitespace().find(|w| w.len() >= 8 && w.as_bytes()[2] == b':' && w.as_bytes()[5] == b':')?;
+    let part = |at: usize| time.get(at..at + 2)?.parse::<u32>().ok();
+    Some(part(0)? * 3600 + part(3)? * 60 + part(6)?)
+}
+
+fn since(then: u32, now: u32) -> u32 {
+    (now + 86400 - then) % 86400
+}
+
+/// Where the browser's pages have got to, from its log lines in turn.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Pages {
+    /// The last page that finished loading.
+    pub url: String,
+    /// When iPlayer's start link loaded, until its profile page does.
+    started: Option<u32>,
+    /// While on the profile page: when it came up, and whether as part of
+    /// iPlayer starting.
+    pub arrived: Option<(u32, bool)>,
+}
+
+impl Pages {
+    /// Take in a log line; whether it was a page loading.
+    pub fn read(&mut self, line: &str) -> bool {
+        let (Some(url), Some(at)) = (last_page(line), clock_of(line)) else { return false };
+        if url.split('?').next().is_some_and(|p| p.ends_with("/tap/iplayer")) {
+            self.started = Some(at);
+        }
+        if selection(url).is_some() {
+            if self.arrived.is_none() {
+                self.arrived = Some((at, self.started.take().is_some_and(|s| since(s, at) <= STARTING)));
+            }
+        } else {
+            self.arrived = None;
+        }
+        self.url = url.to_string();
+        true
+    }
+
+    /// The highlighted profile to open without asking: iPlayer starting,
+    /// with a profile (not a button that adds one) highlighted.
+    pub fn to_open(&self) -> Option<&str> {
+        let (_, true) = self.arrived? else { return None };
+        selection(&self.url)?.filter(|id| id.strip_prefix("avatar-").is_some_and(|i| !i.starts_with("add-")))
+    }
+}
+
+fn opens_current() -> bool {
+    tveee_core::options::get(tveee_core::options::IPLAYER_PROFILE)
+}
+
+/// The profile page's arrival, if the ui should offer its list.
+pub fn asking() -> Option<String> {
+    let live = lock(&LIVE);
+    let (at, starting) = live.as_ref()?.arrived?;
+    (!(starting && opens_current())).then(|| format!("{KEY}@{at}"))
+}
+
+/// Follow the browser's page log until `go` says to stop, calling `changed`
+/// as the profile page comes, goes or moves its highlight.
+pub fn follow(tv: &Tv, changed: &dyn Fn(&str), go: &dyn Fn() -> bool) -> Result<()> {
+    let now = clock_of(&tv.shell(&["date +%T"])?).unwrap_or_default();
+    let began = Instant::now();
+    let mut child = tv.stream_adb(&["logcat", "-b", "main", "-v", "time", "-s", "BrowserViewClient"])?;
+    let Some(out) = child.stdout.take() else { return failed("can't read the TV's log") };
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(out).lines().map_while(std::result::Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let mut pages = Pages::default();
+    let mut news = false;
+    let ended = loop {
+        if !go() {
+            break Ok(());
+        }
+        match rx.recv_timeout(Duration::from_millis(300)) {
+            Ok(line) => news |= pages.read(&line),
+            // a quiet moment: the log's past has all arrived, or a page has
+            Err(mpsc::RecvTimeoutError::Timeout) if news => {
+                news = false;
+                let before = lock(&LIVE).replace(pages.clone()).unwrap_or_default();
+                if pages.arrived.is_none() && before.arrived.is_none() {
+                    continue;
+                }
+                let clock = (now + u32::try_from(began.elapsed().as_secs()).unwrap_or_default()) % 86400;
+                match (pages.arrived, pages.to_open().filter(|_| opens_current())) {
+                    (Some((at, _)), Some(_)) if since(at, clock) <= FRESH && lock(&OPENED).replace(at) != Some(at) => {
+                        if let Err(e) = tv.keyevent(OK) {
+                            break Err(e);
+                        }
+                        changed("iPlayer: opened the highlighted profile");
+                    }
+                    (arrived, _) => {
+                        // just come up: read the names ready for the list
+                        if arrived.is_some() && arrived != before.arrived && asking().is_some() {
+                            let tv = Tv { ip: tv.ip.clone() };
+                            std::thread::spawn(move || {
+                                if let Err(e) = read_screen(&tv, |_| false) {
+                                    tveee_core::tlog!("iPlayer: profiles not read ahead: {e}");
+                                }
+                            });
+                        }
+                        changed("iPlayer: profile page");
+                    }
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break Err(Error::Failed("the TV's log stream ended".into())),
+        }
+    };
+    *lock(&LIVE) = None;
+    let _ = child.kill();
+    let _ = child.wait();
+    ended
+}
+
 fn page(tv: &Tv) -> Result<Option<String>> {
+    if let Some(p) = lock(&LIVE).as_ref() {
+        return Ok(Some(p.url.clone()));
+    }
     // by tag over the whole buffer: a page left idle soon isn't among the
     // latest lines
     let log = tv.shell(&["logcat -b main -d -s BrowserViewClient | grep 'onPageFinished' | tail -n 1; true"])?;
     Ok(last_page(&log).map(str::to_string))
 }
 
-fn on_screen(tv: &Tv) -> Result<Vec<Profile>> {
+/// The profiles: those already read if `usable`, else read off the screen
+/// (waiting for a read already going, which may do).
+fn read_screen(tv: &Tv, usable: impl Fn(&[Profile]) -> bool) -> Result<Vec<Profile>> {
+    let _one = lock(&DUMP);
+    let seen = lock(&SEEN).clone();
+    if usable(&seen) {
+        return Ok(seen);
+    }
     const FILE: &str = "/sdcard/tveee-ui.xml";
     let dump = tv.shell(&[&format!("uiautomator dump {FILE} >/dev/null 2>&1 && cat {FILE}; rm -f {FILE}")])?;
     let found = profiles(&dump);
-    if let Ok(mut seen) = SEEN.lock() {
-        seen.clone_from(&found);
+    if !found.is_empty() {
+        lock(&SEEN).clone_from(&found);
     }
     Ok(found)
 }
@@ -113,10 +266,13 @@ pub fn to_list(found: &[Profile]) -> ContextList {
 
 /// The list, when the profile screen is up.
 pub fn list(tv: &Tv) -> Result<Option<ContextList>> {
-    if page(tv)?.as_deref().and_then(selection).is_none() {
-        return Ok(None);
+    let Some(url) = page(tv)? else { return Ok(None) };
+    let Some(highlighted) = selection(&url) else { return Ok(None) };
+    // those read before will do if the highlighted one is among them
+    let mut found = read_screen(tv, |seen| highlighted.is_some_and(|h| seen.iter().any(|p| p.id == h)))?;
+    if let Some(h) = highlighted {
+        found.iter_mut().for_each(|p| p.focused = p.id == h);
     }
-    let found = on_screen(tv)?;
     Ok((!found.is_empty()).then(|| to_list(&found)))
 }
 
@@ -142,11 +298,11 @@ fn highlighted(tv: &Tv) -> Result<Option<String>> {
 
 fn walk_to(tv: &Tv, id: &str) -> Result<String> {
     let at = highlighted(tv)?;
-    let mut found = SEEN.lock().map(|s| s.clone()).unwrap_or_default();
+    let mut found = lock(&SEEN).clone();
     let mut way = at.as_deref().and_then(|from| steps(&found, from, id));
     // not read yet, or the log doesn't say: look
     if way.is_none() {
-        found = on_screen(tv)?;
+        found = read_screen(tv, |_| false)?;
         way = found.iter().find(|p| p.focused).and_then(|p| steps(&found, &p.id, id));
     }
     let Some((arrow, n)) = way else { return failed("highlight a profile on the TV first, then choose again") };
@@ -191,6 +347,30 @@ mod tests {
         assert_eq!(steps(&found, "avatar-2250331", "avatar-d35883dc-6216"), Some((LEFT, 1)));
         assert_eq!(steps(&found, "avatar-2250331", "avatar-2250331"), Some((RIGHT, 0)));
         assert_eq!(steps(&found, "avatar-2250331", "avatar-gone"), None);
+    }
+
+    fn line(time: &str, url: &str) -> String {
+        format!("12-04 {time} I/BrowserViewClient( 1): onPageFinished(): url=https://x{url} mErrorReceived=false")
+    }
+
+    #[test]
+    fn tells_starting_from_changing_profile() {
+        const PAGE: &str = "/tap/telly/iplayer/account/manage/selection?origin=portal";
+        let mut p = Pages::default();
+        assert!(p.read(&line("00:37:06.2", "/tap/iplayer?origin=portal")));
+        p.read(&line("00:37:18.1", PAGE));
+        assert_eq!((p.arrived.map(|a| a.1), p.to_open()), (Some(true), None));
+        p.read(&line("00:37:19.1", &format!("{PAGE}#avatar-22")));
+        assert_eq!(p.to_open(), Some("avatar-22"));
+        p.read(&line("00:37:20.1", &format!("{PAGE}#avatar-add-adult")));
+        assert_eq!(p.to_open(), None);
+        // chosen, then back to change it: the question is the user's own
+        p.read(&line("00:37:30.0", "/tap/telly/iplayer?origin=portal"));
+        assert_eq!(p.arrived, None);
+        p.read(&line("00:37:40.0", &format!("{PAGE}#avatar-22")));
+        assert_eq!((p.arrived.map(|a| a.1), p.to_open()), (Some(false), None));
+        assert!(!p.read("--------- beginning of main"));
+        assert_eq!(since(86390, 5), 15);
     }
 
     #[test]

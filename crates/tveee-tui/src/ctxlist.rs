@@ -69,6 +69,8 @@ pub fn list_matches(label: &str, filter: &str) -> bool {
 /// The list pane's own state.
 #[derive(Default)]
 pub struct ListPane {
+    /// The question the list was last opened for ([`Snapshot::asking`]).
+    pub(super) asked: Option<String>,
     /// The trail to the list shown (its breadcrumbs).
     pub crumbs: Vec<Crumb>,
     /// A location being typed (^L), if one is.
@@ -110,6 +112,26 @@ impl App {
         let _ = actions.send(Action::WatchList(true));
         let _ = actions.send(Action::LoadList);
         self.list.watching = true;
+    }
+
+    /// Open the list when the app in front asks something it answers
+    /// (iPlayer's "who's watching?"), once each time it asks, and close it
+    /// when the question has gone. Not over another pop-up, nor in remote
+    /// mode, where the keys are the TV's.
+    pub(super) fn list_ask(&mut self, actions: &Handle) {
+        let asking = self.st.snap.as_ref().and_then(|s| s.asking.clone());
+        if asking == self.list.asked {
+            return;
+        }
+        match (&asking, self.overlay) {
+            (Some(_), Overlay::None) if self.mode != Mode::Remote => self.open_list(actions),
+            // already open (the app's list): read what it asks
+            (Some(_), Overlay::List { .. }) => _ = actions.send(Action::LoadList),
+            (Some(_), _) => return,
+            (None, Overlay::List { .. }) if self.list_ok().is_some_and(|l| l.kind == "profiles") => self.close_list(actions),
+            (None, _) => {}
+        }
+        self.list.asked = asking;
     }
 
     pub(super) fn close_list(&mut self, actions: &Handle) {

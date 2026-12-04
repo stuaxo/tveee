@@ -28,6 +28,7 @@ pub const LIST_SYNC: &str = "list-sync-folder";
 pub const SHOW_SIGNAL: &str = "show-connection-strength";
 pub const SKIP_PLAYBACK_SEARCH: &str = "skip-playback-search";
 pub const PREFETCH_YOUTUBE: &str = "prefetch-youtube-links";
+pub const IPLAYER_PROFILE: &str = "iplayer-open-current-profile";
 
 pub const OPTIONS: &[Opt] = &[
     Opt { name: SCROLL_ANIMATION, label: "scroll animations", help: "Slide the guide through time, rather than jump", default: true, choices: None },
@@ -57,6 +58,13 @@ pub const OPTIONS: &[Opt] = &[
         help: "Read a video's chapters and links when it starts, so its list opens at once (yt-dlp)",
         default: true,
         choices: None,
+    },
+    Opt {
+        name: IPLAYER_PROFILE,
+        label: "iPlayer profile page",
+        help: "Show the profiles to choose from, or press OK on the highlighted one as iPlayer starts (while the ui runs)",
+        default: false,
+        choices: Some(["show profiles", "open current profile"]),
     },
 ];
 

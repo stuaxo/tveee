@@ -324,8 +324,10 @@ crates beyond std.
   - `g`: the live TV guide. `F2` or `a`: the apps.
   - `t`: the list the app in front shows (Kodi's folder or add-on listing,
     following Kodi's highlight; YouTube's chapters and links, following the
-    chapter playing; iPlayer's profiles while it asks who's watching); ⏎
-    opens a folder, plays, seeks to the chapter, or chooses the profile.
+    chapter playing; iPlayer's profiles while it asks who's watching, which
+    opens by itself); ⏎ opens a folder, plays, seeks to the chapter, or
+    chooses the profile. The *iPlayer profile page* option can instead open
+    the highlighted profile as iPlayer starts.
   - The log (`:` then "log"): select whole lines (shift+↑↓, `v`, or the
     mouse) and `y` copies them; `s` saves the log to a file.
 - **Options** (`,`), also `tveee options`: *low bandwidth* (read the TV every

@@ -428,6 +428,13 @@ pub trait Player: Sync {
     fn show_at(&self, _tv: &crate::tv::Tv, _at: &str) -> Outcome<()> {
         Outcome::Fallback
     }
+    /// A question the app has on screen that its list answers ("who's
+    /// watching?"): the ui opens the list for it, once for each answer here
+    /// that's new. Asked every refresh, so from what's already known (see
+    /// [`Player::watch`]), never by reading the TV.
+    fn asking(&self) -> Option<String> {
+        None
+    }
     /// Choose an item from [`Player::list`] (fall back: do it the usual way
     /// for a [`crate::more::Go`]).
     fn go(&self, _tv: &crate::tv::Tv, _to: &crate::more::Go) -> Outcome<String> {

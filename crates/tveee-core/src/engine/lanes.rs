@@ -576,6 +576,8 @@ impl Refresher {
             }
             _ => None,
         };
+        let asking =
+            pkg.as_deref().filter(|_| awake).and_then(crate::provider::for_package).and_then(|pr| pr.player()).and_then(crate::provider::Player::asking);
         let activity = activity.map(|a| nowplaying::keep_title(self.last_activity.as_ref(), a));
         self.last_activity.clone_from(&activity);
         // something new playing whose details are slow to read (a YouTube
@@ -604,6 +606,7 @@ impl Refresher {
             system,
             panels,
             list_place,
+            asking,
         })
     }
 }

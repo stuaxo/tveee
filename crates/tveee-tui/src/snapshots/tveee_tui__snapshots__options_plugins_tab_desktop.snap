@@ -24,10 +24,10 @@ expression: s
 │ [x] media                                     playback keys, volume and mute                                         │
 │ [x] power                                     sleep, wake, reboot, shutdown                                          │
 │                                                                                                                      │
+│                                                                                                                      │
 │space toggles  a: auto (found on the TV)  tab: options                                                                │
 │changes apply at once (auto: from the next start)                                                                     │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-│                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
