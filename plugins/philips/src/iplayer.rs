@@ -15,6 +15,7 @@ use tveee_core::error::{Error, Result, failed};
 use tveee_core::more::Go;
 use tveee_core::provider::{ContextList, ListItem, ListPlace};
 use tveee_core::tv::Tv;
+use tveee_core::tvlogs::log_time;
 
 const SELECTION: &str = "/iplayer/account/manage/selection";
 /// An item's link: this, then the profile's id.
@@ -156,9 +157,19 @@ pub fn asking() -> Option<String> {
 /// Follow the browser's page log until `go` says to stop, calling `changed`
 /// as the profile page comes, goes or moves its highlight.
 pub fn follow(tv: &Tv, changed: &dyn Fn(&str), go: &dyn Fn() -> bool) -> Result<()> {
-    let now = clock_of(&tv.shell(&["date +%T"])?).unwrap_or_default();
+    // the pages so far, read whole: streamed, the log's past comes in fits
+    // and starts, and part of it would pass for where the browser is
+    let past = tv.shell(&["date +%T; logcat -b main -v time -d -s BrowserViewClient | grep 'onPageFinished' | tail -n 40; true"])?;
+    let now = past.lines().next().and_then(clock_of).unwrap_or_default();
     let began = Instant::now();
-    let mut child = tv.stream_adb(&["logcat", "-b", "main", "-v", "time", "-s", "BrowserViewClient"])?;
+    let mut pages = Pages::default();
+    let mut news = false;
+    for line in past.lines().skip(1) {
+        news |= pages.read(line);
+    }
+    // then what comes after it
+    let from = past.lines().skip(1).filter_map(log_time).last().map_or_else(|| "1".to_string(), str::to_string);
+    let mut child = tv.stream_adb(&["logcat", "-b", "main", "-v", "time", "-T", &from, "-s", "BrowserViewClient"])?;
     let Some(out) = child.stdout.take() else { return failed("can't read the TV's log") };
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -168,8 +179,6 @@ pub fn follow(tv: &Tv, changed: &dyn Fn(&str), go: &dyn Fn() -> bool) -> Result<
             }
         }
     });
-    let mut pages = Pages::default();
-    let mut news = false;
     let ended = loop {
         if !go() {
             break Ok(());
