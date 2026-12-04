@@ -160,6 +160,8 @@ pub enum CoreEvent {
     Note(String),
     /// An action or refresh failed: `TvState::error` says why.
     Failed,
+    /// An action found nothing to do: feedback for a status line.
+    Unchanged(String),
     /// Pairing: the TV is showing a PIN; ask for it.
     AskPin,
     /// A picture for a preview.
@@ -255,6 +257,7 @@ pub fn keep(ip: &str, state: &Mutex<Arc<TvState>>, mut kept: Option<LastSeen>, l
                 CoreEvent::Changed(Change::Seeked)
             }
             Msg::Note(n) => CoreEvent::Note(note_line(&n)),
+            Msg::Unchanged(n) => CoreEvent::Unchanged(note_line(&n)),
             Msg::Failed(e) => {
                 crate::tlog!("failed: {e}");
                 update(&mut |st| st.error = Some(e.clone()));

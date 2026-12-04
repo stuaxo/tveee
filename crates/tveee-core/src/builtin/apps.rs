@@ -557,6 +557,34 @@ pub fn link_here_or_prepare(tv: &Tv, pkg: &str, url: &str) -> Result<bool> {
     Ok(false)
 }
 
+/// Whether the app for `target` is what's in front: the window is `front`'s,
+/// or `front` hosts it, `hosted` saying which app it shows (the NetTV
+/// browser showing iPlayer, whose entry is a wrapper package of its own).
+fn is_front(target: &str, front: &str, hosted: Option<&str>) -> bool {
+    let pkg = pkg_of(target);
+    front == pkg || hosted.is_some_and(|h| by_package(pkg).is_some_and(|a| a.name == h))
+}
+
+/// If `app` is on already, what to say instead of starting it: starting it
+/// again, or even bringing it to the front, can lose its place (a NetTV
+/// wrapper reloads its page). None when it isn't, or the TV can't say.
+pub fn already_on(tv: &Tv, app: &str) -> Option<String> {
+    let t = target(app);
+    if t == "@home" {
+        return None;
+    }
+    let focus = tv.read::<crate::readings::Window>().ok()?.focus?;
+    let front = focus.split('/').next()?;
+    let hosted = if front == pkg_of(t) { None } else { crate::nowplaying::named(tv, front, None).map(|(name, _)| name) };
+    if !is_front(t, front, hosted.as_deref()) {
+        return None;
+    }
+    let name = by_package(pkg_of(t)).map_or_else(|| crate::labels::name(pkg_of(t)).unwrap_or_else(|| pkg_of(t).to_string()), |a| list_name(a.name));
+    // R restarts the window's package: no use when another app hosts this one
+    let how = if hosted.is_none() { "R restarts it" } else { "to restart it: space on it in the launcher" };
+    Some(format!("{name} is already on ({how})"))
+}
+
 /// Bring an app's existing task to the front (starting it if it isn't
 /// running); returns what the TV said. Doesn't print, so the ui can use it.
 pub fn bring_to_front(tv: &Tv, app: &str) -> Result<String> {
@@ -920,6 +948,17 @@ pub fn command_actions() -> Vec<ActionDescriptor> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_app_in_front_is_recognised() {
+        use super::is_front;
+        assert!(is_front("kodi", "org.xbmc.kodi", None));
+        assert!(!is_front("kodi", "com.netflix.ninja", None));
+        // hosted: by the app's name, as the host says it
+        assert!(is_front("netflix", "some.browser", Some("Netflix")));
+        assert!(!is_front("kodi", "some.browser", Some("Netflix")));
+        assert!(!is_front("unknown.package", "some.browser", Some("Netflix")));
+    }
 
     #[test]
     fn restart_takes_one_app_at_most() {
