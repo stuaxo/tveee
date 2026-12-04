@@ -33,7 +33,7 @@ const OK: u32 = 23;
 /// ([`remembered`]).
 static SEEN: Mutex<Vec<Profile>> = Mutex::new(Vec::new());
 /// Seconds the TV gets to dump the screen: it can hang for minutes.
-const DUMP_LIMIT: u32 = 30;
+const DUMP_LIMIT: u32 = 60;
 /// The home screen's cards, and when they were read.
 static CARDS: Mutex<Option<(Instant, Vec<browse::Card>)>> = Mutex::new(None);
 /// How long they're taken as still what's there.
