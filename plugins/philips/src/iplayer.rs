@@ -332,8 +332,10 @@ pub fn place(tv: &Tv) -> Result<Option<ListPlace>> {
     let Some(url) = page(tv)? else { return Ok(None) };
     let (key, highlighted) = match selection(&url) {
         Some(h) => (KEY.to_string(), h),
-        None if browse::home(&url) => (browse::key(tv), url.split_once('#').map(|(_, f)| f)),
-        None => return Ok(None),
+        None => match browse::Page::of(&url) {
+            Some(p) => (browse::key(tv, &p), url.split_once('#').map(|(_, f)| f)),
+            None => return Ok(None),
+        },
     };
     Ok(Some(ListPlace { key, focus_id: highlighted.unwrap_or_default().into(), ..Default::default() }))
 }
@@ -358,7 +360,7 @@ pub fn list(tv: &Tv) -> Result<Option<ContextList>> {
     let Some(url) = page(tv)? else { return Ok(None) };
     let Some(highlighted) = selection(&url) else {
         let highlighted = url.split_once('#').map(|(_, f)| f);
-        return if browse::home(&url) { browse::list(tv, highlighted).map(Some) } else { Ok(None) };
+        return browse::Page::of(&url).map(|p| browse::list(tv, &p, highlighted)).transpose();
     };
     // those read before will do if the highlighted one is among them
     let mut found = read_screen(tv, |seen| will_do(seen, highlighted))?;

@@ -1,8 +1,10 @@
-//! iPlayer's home screen as a list: its programmes under the page's own
-//! headings, read from Android's accessibility dump. Each card is a node
+//! iPlayer's home screen and programme pages as lists, read from Android's
+//! accessibility dump. On the home screen each card is a node
 //! `<row's id>:<programme>:<row>:<column>` (the featured ones at the top:
 //! `hero:<programme>:<column>:card`), which is also what the page's address
-//! says is highlighted; a row's heading is `<row's id>_title`.
+//! says is highlighted; a row's heading is `<row's id>_title`. A
+//! programme's page has its play button (`cta:<episode>`) and, in a
+//! `programme-grid`, a node an episode, named by its id.
 //! The dump can take a loaded TV most of a minute, so the list is kept
 //! (`tveee_core::store`): shown at once, and read again in the background
 //! when it's getting old.
@@ -18,67 +20,143 @@ use tveee_core::provider::{ContextList, ListItem};
 use tveee_core::store;
 use tveee_core::tv::Tv;
 
-/// What the store keeps it as.
-const SOURCE: &str = "iplayer";
+/// A page of iPlayer's that lists programmes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Page {
+    /// The home screen.
+    Home,
+    /// A programme's.
+    Programme {
+        /// The programme's id.
+        id: String,
+        /// Which of its tabs (a series), if the address says.
+        tab: Option<String>,
+    },
+}
+
+impl Page {
+    /// The page at `url`, if it's one of these.
+    pub fn of(url: &str) -> Option<Page> {
+        let path = url.split(['?', '#']).next()?;
+        let rest = path.split_once("/tap/telly/iplayer")?.1;
+        if rest.is_empty() {
+            return Some(Page::Home);
+        }
+        let mut parts = rest.strip_prefix("/programme/")?.split('/');
+        let id = parts.next().filter(|i| !i.is_empty())?.to_string();
+        Some(Page::Programme { id, tab: parts.next().map(str::to_string) })
+    }
+
+    /// What the store keeps its list as.
+    fn source(&self) -> String {
+        match self {
+            Page::Home => "iplayer".into(),
+            Page::Programme { id, tab } => format!("iplayer-programme:{id}/{}", tab.as_deref().unwrap_or_default()),
+        }
+    }
+
+    /// Its cards in a dump of it.
+    pub fn cards(&self, dump: &str) -> Vec<Card> {
+        match self {
+            Page::Home => cards(dump),
+            Page::Programme { id, tab } => episodes(dump, id, tab.as_deref()),
+        }
+    }
+}
+
+/// Whether `id` looks like one of the BBC's programme ids ("m002zl67").
+fn programme_id(id: &str) -> bool {
+    let b = id.as_bytes();
+    b.len() >= 8 && b[0].is_ascii_lowercase() && b[1].is_ascii_digit() && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+}
+
+/// The cards in a dump of programme `id`'s page: what its button plays,
+/// then the episodes of the tab shown. None if the dump isn't of that page.
+pub fn episodes(dump: &str, id: &str, tab: Option<&str>) -> Vec<Card> {
+    let nodes = nodes(dump);
+    let said = |wanted: &str| nodes.iter().find(|(i, d)| i == wanted && !d.is_empty()).map(|(_, d)| d.clone());
+    let Some(title) = said(&format!("{id}-title")) else { return Vec::new() };
+    let heading = tab.and_then(said).unwrap_or_else(|| "Episodes".into());
+    let play = nodes.iter().find(|(i, d)| i.starts_with("cta:") && !d.is_empty()).map(|(i, d)| {
+        // "<title> <episode> · 58 mins Start watching"
+        let d = d.strip_prefix(title.as_str()).unwrap_or(d).trim();
+        Card { id: i.clone(), section: title.clone(), label: d.into(), meta: None, at: (0, 0) }
+    });
+    let grid = nodes.iter().skip_while(|(i, _)| i != "programme-grid").filter(|(i, d)| programme_id(i) && !d.is_empty()).map(|(i, d)| {
+        let (label, meta) = split_length(d.trim());
+        Card { id: i.clone(), section: heading.clone(), label: label.into(), meta: meta.map(str::to_string), at: (1, 0) }
+    });
+    let mut found: Vec<Card> = play.into_iter().chain(grid).collect();
+    found.iter_mut().zip(0..).for_each(|(c, n)| c.at.1 = n);
+    found
+}
+
+/// Each node's id and what it says.
+fn nodes(dump: &str) -> Vec<(String, String)> {
+    dump.split("<node").filter_map(|n| Some((attribute(n, "resource-id")?, attribute(n, "content-desc").unwrap_or_default()))).collect()
+}
 /// Read again when older than this (seconds)...
 const OLD: i64 = 600;
 /// ...or than this when the highlighted card isn't in it.
 const MISSING: i64 = 60;
 
-/// The cards, and when they were read (seconds since 1970).
+/// A page's cards, and when they were read (seconds since 1970).
 #[derive(Debug, Clone)]
 struct Kept {
+    source: String,
     at: i64,
     cards: Vec<Card>,
 }
 
+/// The page last looked at.
 static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
-/// A read in the background is going, or one began this lately.
+/// A read in the background is going.
 static READING: AtomicBool = AtomicBool::new(false);
-static TRIED: Mutex<Option<Instant>> = Mutex::new(None);
+/// The page last read in the background, and when.
+static TRIED: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 
 fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or_default())
 }
 
-/// The cards kept, from memory or else the store.
-fn kept(tv: &Tv) -> Option<Kept> {
+/// `page`'s cards as kept, from memory or else the store.
+fn kept(tv: &Tv, page: &Page) -> Option<Kept> {
+    let source = page.source();
     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
-    if kept.is_none() {
-        *kept = load(tv).ok().flatten();
+    if kept.as_ref().is_none_or(|k| k.source != source) {
+        *kept = load(tv, &source).ok().flatten();
     }
-    kept.clone()
+    kept.clone().filter(|k| k.source == source)
 }
 
-fn load(tv: &Tv) -> Result<Option<Kept>> {
+fn load(tv: &Tv, source: &str) -> Result<Option<Kept>> {
     let mut db = store::open()?;
-    let Some(at) = store::fetched_at(&mut db, &tv.ip, SOURCE, "items")? else { return Ok(None) };
-    let cards: Vec<Card> = store::load_items(&mut db, &tv.ip, SOURCE)?
+    let Some(at) = store::fetched_at(&mut db, &tv.ip, source, "items")? else { return Ok(None) };
+    let cards: Vec<Card> = store::load_items(&mut db, &tv.ip, source)?
         .into_iter()
-        .filter_map(|i| {
-            let (_, row, column) = card_id(&i.ident)?;
-            Some(Card { id: i.ident, section: i.section, label: i.label, meta: i.meta, at: (row, column) })
-        })
+        .zip(0..)
+        .map(|(i, n)| Card { id: i.ident, section: i.section, label: i.label, meta: i.meta, at: (0, n) })
         .collect();
-    Ok((!cards.is_empty()).then_some(Kept { at, cards }))
+    Ok((!cards.is_empty()).then_some(Kept { source: source.into(), at, cards }))
 }
 
-/// Keep `cards`, read just now.
-pub fn keep(tv: &Tv, cards: &[Card]) {
+/// Keep `page`'s `cards`, read just now.
+pub fn keep(tv: &Tv, page: &Page, cards: &[Card]) {
+    let source = page.source();
     let items: Vec<store::Item> =
         cards.iter().map(|c| store::Item { ident: c.id.clone(), section: c.section.clone(), label: c.label.clone(), meta: c.meta.clone() }).collect();
-    if let Err(e) = store::open().and_then(|mut db| store::save_items(&mut db, &tv.ip, SOURCE, &items)) {
-        tveee_core::tlog!("iPlayer: programmes not saved: {e}");
+    if let Err(e) = store::open().and_then(|mut db| store::save_items(&mut db, &tv.ip, &source, &items)) {
+        tveee_core::tlog!("iPlayer: list not saved: {e}");
     }
-    *KEPT.lock().unwrap_or_else(PoisonError::into_inner) = Some(Kept { at: now(), cards: cards.to_vec() });
+    *KEPT.lock().unwrap_or_else(PoisonError::into_inner) = Some(Kept { source, at: now(), cards: cards.to_vec() });
 }
 
-fn read(tv: &Tv) -> Result<Vec<Card>> {
-    let found = cards(&crate::iplayer::dump_screen(tv)?);
+fn read(tv: &Tv, page: &Page) -> Result<Vec<Card>> {
+    let found = page.cards(&crate::iplayer::dump_screen(tv)?);
     if found.is_empty() {
         return failed("couldn't read the programmes off the screen (the TV may be busy): open the list again to retry");
     }
-    keep(tv, &found);
+    keep(tv, page, &found);
     Ok(found)
 }
 
@@ -87,45 +165,57 @@ fn stale(age: i64, highlighted_missing: bool) -> bool {
     age > OLD || (highlighted_missing && age > MISSING)
 }
 
-fn read_behind(tv: &Tv) {
+fn read_behind(tv: &Tv, page: &Page) {
+    let source = page.source();
     let mut tried = TRIED.lock().unwrap_or_else(PoisonError::into_inner);
     // one at a time, and a TV that couldn't isn't asked again at once
-    if tried.is_some_and(|t| t.elapsed() < Duration::from_secs(120)) || READING.swap(true, Ordering::SeqCst) {
+    if tried.as_ref().is_some_and(|(s, t)| *s == source && t.elapsed() < Duration::from_secs(120)) || READING.swap(true, Ordering::SeqCst) {
         return;
     }
-    *tried = Some(Instant::now());
-    let tv = Tv { ip: tv.ip.clone() };
+    *tried = Some((source, Instant::now()));
+    let (tv, page) = (Tv { ip: tv.ip.clone() }, page.clone());
     std::thread::spawn(move || {
-        if let Err(e) = read(&tv) {
-            tveee_core::tlog!("iPlayer: programmes not read again: {e}");
+        if let Err(e) = read(&tv, &page) {
+            tveee_core::tlog!("iPlayer: list not read again: {e}");
         }
         READING.store(false, Ordering::SeqCst);
     });
 }
 
-/// The list's key: another one each time it's been read, so that an open
-/// list takes up the new one.
-pub fn key(tv: &Tv) -> String {
-    format!("{KEY}@{}", kept(tv).map_or(0, |k| k.at))
+fn key_of(page: &Page, at: i64) -> String {
+    format!("{KEY}:{}@{at}", page.source())
 }
 
-/// The home screen's list, `highlighted` being the page's: what's kept (read
-/// again behind it if old), else read now.
-pub fn list(tv: &Tv, highlighted: Option<&str>) -> Result<ContextList> {
-    let Some(had) = kept(tv) else {
-        let found = read(tv)?;
-        let mut l = to_list(&found, highlighted);
-        l.key = key(tv);
-        return Ok(l);
+/// `page`'s list's key: another one each time it's been read, so that an
+/// open list takes up the new one.
+pub fn key(tv: &Tv, page: &Page) -> String {
+    key_of(page, kept(tv, page).map_or(0, |k| k.at))
+}
+
+/// `page`'s list, `highlighted` being the page's: what's kept (read again
+/// behind it if old), else read now.
+pub fn list(tv: &Tv, page: &Page, highlighted: Option<&str>) -> Result<ContextList> {
+    let had = match kept(tv, page) {
+        Some(k) => k,
+        None => {
+            let cards = read(tv, page)?;
+            kept(tv, page).unwrap_or(Kept { source: page.source(), at: now(), cards })
+        }
     };
     let age = now() - had.at;
-    if stale(age, highlighted.is_some_and(|h| !had.cards.iter().any(|c| c.id == h))) {
-        read_behind(tv);
+    // (a highlight on something that isn't listed, a tab say, is no news)
+    let missing = highlighted.is_some_and(|h| (h.contains(':') || programme_id(h)) && !had.cards.iter().any(|c| c.id == h));
+    if stale(age, missing) {
+        read_behind(tv, page);
     }
     let mut l = to_list(&had.cards, highlighted);
-    l.key = format!("{KEY}@{}", had.at);
+    l.key = key_of(page, had.at);
+    // a programme's page is headed by its name
+    if let (Page::Programme { .. }, Some(first)) = (page, had.cards.first()) {
+        l.title.clone_from(&first.section);
+    }
     if age > OLD {
-        l.title = format!("iPlayer (read {} ago)", ago(age));
+        l.title = format!("{} (read {} ago)", l.title, ago(age));
     }
     Ok(l)
 }
@@ -158,11 +248,6 @@ pub struct Card {
     pub meta: Option<String>,
     /// Row (0: the featured ones) and column.
     pub at: (u32, u32),
-}
-
-/// Whether `url` is iPlayer's home screen.
-pub fn home(url: &str) -> bool {
-    url.split(['?', '#']).next().is_some_and(|p| p.ends_with("/tap/telly/iplayer"))
 }
 
 /// A card id's row id, row and column.
@@ -287,9 +372,35 @@ mod tests {
     }
 
     #[test]
-    fn knows_the_home_screen() {
-        assert!(home("https://x/tap/telly/iplayer?origin=portal#hero:a:0:card"));
-        assert!(!home("https://x/tap/iplayer?origin=portal"));
-        assert!(!home("https://x/tap/telly/iplayer/programme/a?origin=portal"));
+    fn knows_the_pages_that_list_programmes() {
+        assert_eq!(Page::of("https://x/tap/telly/iplayer?origin=portal#hero:a:0:card"), Some(Page::Home));
+        let page = Page::of("https://x/tap/telly/iplayer/programme/m002zl60/m002zl60-structural-1-m002zl64?origin=portal#cta:m002zl67");
+        assert_eq!(page, Some(Page::Programme { id: "m002zl60".into(), tab: Some("m002zl60-structural-1-m002zl64".into()) }));
+        assert_eq!(Page::of("https://x/tap/iplayer?origin=portal"), None);
+        assert_eq!(Page::of("https://x/tap/telly/iplayer/playback/m002zl67"), None);
+    }
+
+    #[test]
+    fn lists_a_programmes_episodes() {
+        const PAGE: &str = r#"<node resource-id="m002zl60-title" content-desc="Blue Planet III" />
+<node resource-id="cta:m002zl67" content-desc="Blue Planet III Series 1: 1. Tropical Seas · 58 mins Start watching" />
+<node resource-id="trailer:m002zl60" content-desc="Watch Trailer" />
+<node resource-id="m002zl60-structural-1-m002zl64" content-desc="Series 1" />
+<node resource-id="programme-grid" content-desc="" />
+<node resource-id="programme-grid:row_0" content-desc="" />
+<node resource-id="m002zl67" content-desc="58 mins 1. Tropical Seas A look." />
+<node resource-id="m0032vwc" content-desc="59 mins 2. Open Ocean How." />"#;
+        let found = episodes(PAGE, "m002zl60", Some("m002zl60-structural-1-m002zl64"));
+        let seen: Vec<(&str, &str, Option<&str>)> = found.iter().map(|c| (c.section.as_str(), c.label.as_str(), c.meta.as_deref())).collect();
+        assert_eq!(
+            seen,
+            [
+                ("Blue Planet III", "Series 1: 1. Tropical Seas · 58 mins Start watching", None),
+                ("Series 1", "1. Tropical Seas A look.", Some("58 mins")),
+                ("Series 1", "2. Open Ocean How.", Some("59 mins")),
+            ]
+        );
+        // another programme's page: not this one's list
+        assert!(episodes(PAGE, "b0000000", None).is_empty());
     }
 }
