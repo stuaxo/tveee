@@ -6,7 +6,8 @@
 //! While the browser is in front the ui follows that log ([`follow`]): the
 //! screen is noticed as it comes up, and the names are read ready for it
 //! (or, with the option, the highlighted profile is opened as iPlayer
-//! starts).
+//! starts). The same list shows the home screen's programmes there
+//! ([`crate::iplayer_browse`]).
 
 use std::io::BufRead;
 use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
@@ -16,6 +17,8 @@ use tveee_core::more::Go;
 use tveee_core::provider::{ContextList, ListItem, ListPlace};
 use tveee_core::tv::Tv;
 use tveee_core::tvlogs::log_time;
+
+use crate::iplayer_browse as browse;
 
 const SELECTION: &str = "/iplayer/account/manage/selection";
 /// An item's link: this, then the profile's id.
@@ -31,6 +34,10 @@ const OK: u32 = 23;
 static SEEN: Mutex<Vec<Profile>> = Mutex::new(Vec::new());
 /// Seconds the TV gets to dump the screen: it can hang for minutes.
 const DUMP_LIMIT: u32 = 30;
+/// The home screen's cards, and when they were read.
+static CARDS: Mutex<Option<(Instant, Vec<browse::Card>)>> = Mutex::new(None);
+/// How long they're taken as still what's there.
+const CARDS_KEPT: Duration = Duration::from_secs(600);
 /// Held while the screen is read: two dumps at once fail.
 static DUMP: Mutex<()> = Mutex::new(());
 /// What the log being followed last said; None when it isn't followed.
@@ -76,7 +83,8 @@ pub fn selection(url: &str) -> Option<Option<&str>> {
     page.split('?').next()?.ends_with(SELECTION).then_some(fragment)
 }
 
-fn attribute(node: &str, name: &str) -> Option<String> {
+/// Attribute `name` of a dump's `<node ...`.
+pub(crate) fn attribute(node: &str, name: &str) -> Option<String> {
     let value = node.split_once(&format!(" {name}=\""))?.1.split('"').next()?;
     Some(value.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&"))
 }
@@ -293,6 +301,31 @@ fn remember(tv: &Tv, found: &[Profile]) {
     }
 }
 
+/// Android's accessibility dump of the screen (hold [`DUMP`]).
+fn dump(tv: &Tv) -> Result<String> {
+    const FILE: &str = "/sdcard/tveee-ui.xml";
+    tv.shell(&[&format!("timeout {DUMP_LIMIT} uiautomator dump {FILE} >/dev/null 2>&1 && cat {FILE}; rm -f {FILE}")])
+}
+
+/// The home screen's list: the cards read lately if the highlighted one is
+/// among them, else read off the screen.
+fn programmes(tv: &Tv, highlighted: Option<&str>) -> Result<ContextList> {
+    let _one = lock(&DUMP);
+    let kept = lock(&CARDS).clone().filter(|(at, cards)| at.elapsed() < CARDS_KEPT && highlighted.is_none_or(|h| cards.iter().any(|c| c.id == h)));
+    let found = match kept {
+        Some((_, cards)) => cards,
+        None => {
+            let found = browse::cards(&dump(tv)?);
+            if found.is_empty() {
+                return failed("couldn't read the programmes off the screen (the TV may be busy): open the list again to retry");
+            }
+            *lock(&CARDS) = Some((Instant::now(), found.clone()));
+            found
+        }
+    };
+    Ok(browse::to_list(&found, highlighted))
+}
+
 /// Whether the profiles read before will do for the list: there are some,
 /// and the highlighted one is among them. (No highlight is no reason to
 /// read: the page has none as it comes up, and again once one is chosen.)
@@ -308,9 +341,7 @@ fn read_screen(tv: &Tv, usable: impl Fn(&[Profile]) -> bool) -> Result<Vec<Profi
     if usable(&seen) {
         return Ok(seen);
     }
-    const FILE: &str = "/sdcard/tveee-ui.xml";
-    let dump = tv.shell(&[&format!("timeout {DUMP_LIMIT} uiautomator dump {FILE} >/dev/null 2>&1 && cat {FILE}; rm -f {FILE}")])?;
-    let found = profiles(&dump);
+    let found = profiles(&dump(tv)?);
     if found.is_empty() {
         return failed("couldn't read the profiles off the screen (the TV may be busy): open the list again to retry");
     }
@@ -318,11 +349,15 @@ fn read_screen(tv: &Tv, usable: impl Fn(&[Profile]) -> bool) -> Result<Vec<Profi
     Ok(found)
 }
 
-/// Where the list is: on the profile screen, with what's highlighted.
+/// Where the list is: on the profile or home screen, with what's highlighted.
 pub fn place(tv: &Tv) -> Result<Option<ListPlace>> {
-    let url = page(tv)?;
-    let Some(highlighted) = url.as_deref().and_then(selection) else { return Ok(None) };
-    Ok(Some(ListPlace { key: KEY.into(), focus_id: highlighted.unwrap_or_default().into(), ..Default::default() }))
+    let Some(url) = page(tv)? else { return Ok(None) };
+    let (key, highlighted) = match selection(&url) {
+        Some(h) => (KEY, h),
+        None if browse::home(&url) => (browse::KEY, url.split_once('#').map(|(_, f)| f)),
+        None => return Ok(None),
+    };
+    Ok(Some(ListPlace { key: key.into(), focus_id: highlighted.unwrap_or_default().into(), ..Default::default() }))
 }
 
 /// The profiles as a list.
@@ -340,10 +375,14 @@ pub fn to_list(found: &[Profile]) -> ContextList {
     }
 }
 
-/// The list, when the profile screen is up.
+/// The list, when the profile screen or the home screen is up.
 pub fn list(tv: &Tv) -> Result<Option<ContextList>> {
     let Some(url) = page(tv)? else { return Ok(None) };
-    let Some(highlighted) = selection(&url) else { return Ok(None) };
+    let Some(highlighted) = selection(&url) else {
+        let highlighted = url.split_once('#').map(|(_, f)| f);
+        return if browse::home(&url) { programmes(tv, highlighted).map(Some) } else { Ok(None) };
+    };
+    // those read before will do if the highlighted one is among them
     let mut found = read_screen(tv, |seen| will_do(seen, highlighted))?;
     if let Some(h) = highlighted {
         found.iter_mut().for_each(|p| p.focused = p.id == h);
@@ -360,6 +399,9 @@ pub fn steps(found: &[Profile], from: &str, id: &str) -> Option<(u32, usize)> {
 
 /// Choose the profile an item's link names; None: not one of these links.
 pub fn choose(tv: &Tv, link: &str) -> Option<Result<String>> {
+    if link.starts_with(browse::LINK) {
+        return Some(Ok("choosing a programme isn't built yet: pick it with the TV's remote, or remote mode".into()));
+    }
     link.strip_prefix(LINK).map(|id| walk_to(tv, id))
 }
 
