@@ -293,6 +293,13 @@ fn remember(tv: &Tv, found: &[Profile]) {
     }
 }
 
+/// Whether the profiles read before will do for the list: there are some,
+/// and the highlighted one is among them. (No highlight is no reason to
+/// read: the page has none as it comes up, and again once one is chosen.)
+pub fn will_do(seen: &[Profile], highlighted: Option<&str>) -> bool {
+    !seen.is_empty() && highlighted.is_none_or(|h| seen.iter().any(|p| p.id == h))
+}
+
 /// The profiles: those already read if `usable`, else read off the screen
 /// (waiting for a read already going, which may do).
 fn read_screen(tv: &Tv, usable: impl Fn(&[Profile]) -> bool) -> Result<Vec<Profile>> {
@@ -337,8 +344,7 @@ pub fn to_list(found: &[Profile]) -> ContextList {
 pub fn list(tv: &Tv) -> Result<Option<ContextList>> {
     let Some(url) = page(tv)? else { return Ok(None) };
     let Some(highlighted) = selection(&url) else { return Ok(None) };
-    // those read before will do if the highlighted one is among them
-    let mut found = read_screen(tv, |seen| highlighted.is_some_and(|h| seen.iter().any(|p| p.id == h)))?;
+    let mut found = read_screen(tv, |seen| will_do(seen, highlighted))?;
     if let Some(h) = highlighted {
         found.iter_mut().for_each(|p| p.focused = p.id == h);
     }
@@ -366,7 +372,13 @@ fn highlighted(tv: &Tv) -> Result<Option<String>> {
 }
 
 fn walk_to(tv: &Tv, id: &str) -> Result<String> {
-    let at = highlighted(tv)?;
+    let mut at = highlighted(tv)?;
+    // a page just come up highlights one in a moment: that beats a dump
+    let until = Instant::now() + Duration::from_secs(5);
+    while at.is_none() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(300));
+        at = highlighted(tv)?;
+    }
     let mut found = remembered(tv);
     let mut way = at.as_deref().and_then(|from| steps(&found, from, id));
     // not read yet, or the log doesn't say: look
@@ -445,6 +457,13 @@ mod tests {
         // the TV's clock a few seconds behind the line it logged is fine
         assert!(fresh(100, 96) && fresh(100, 120) && fresh(86390, 5));
         assert!(!fresh(100, 200) && !fresh(200, 100));
+    }
+
+    #[test]
+    fn profiles_read_before_do_without_a_highlight() {
+        let seen = profiles(DUMP);
+        assert!(will_do(&seen, None) && will_do(&seen, Some("avatar-2250331")));
+        assert!(!will_do(&seen, Some("avatar-new")) && !will_do(&[], None));
     }
 
     #[test]
