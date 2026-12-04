@@ -7,7 +7,8 @@
 //! The dump can take a loaded TV most of a minute, so the list is kept
 //! (`tveee_core::store`): shown at once, and read again in the background
 //! when it's getting old.
-//! Only read: choosing a programme presses nothing yet.
+//! Choosing an entry walks the TV's highlight to it with the arrows, as the
+//! log reports each move, and presses OK only once it's there.
 
 use crate::iplayer::attribute;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -74,6 +75,20 @@ struct Kept {
 
 /// The page last looked at.
 static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+
+/// The way back's id.
+const BACK: &str = "back";
+const KEY_BACK: u32 = 4;
+const UP: u32 = 19;
+const DOWN: u32 = 20;
+const LEFT: u32 = 21;
+const RIGHT: u32 = 22;
+const OK: u32 = 23;
+/// How long a page or its highlight gets to change, and how often it's asked.
+const SETTLE: Duration = Duration::from_secs(10);
+const POLL: Duration = Duration::from_millis(300);
+/// Arrow presses at most on the way to an entry.
+const PRESSES: u32 = 40;
 /// A read in the background is going.
 static READING: AtomicBool = AtomicBool::new(false);
 /// The page last read in the background, and when.
@@ -98,8 +113,7 @@ fn load(tv: &Tv, source: &str) -> Result<Option<Kept>> {
     let Some(at) = store::fetched_at(&mut db, &tv.ip, source, "items")? else { return Ok(None) };
     let cards: Vec<Card> = store::load_items(&mut db, &tv.ip, source)?
         .into_iter()
-        .zip(0..)
-        .map(|(i, n)| Card { id: i.ident, section: i.section, label: i.label, meta: i.meta, at: (0, n) })
+        .map(|i| Card { id: i.ident, section: i.section, label: i.label, meta: i.meta, at: i.at })
         .collect();
     Ok((!cards.is_empty()).then_some(Kept { source: source.into(), at, cards }))
 }
@@ -108,7 +122,7 @@ fn load(tv: &Tv, source: &str) -> Result<Option<Kept>> {
 pub fn keep(tv: &Tv, page: &Page, cards: &[Card]) {
     let source = page.source();
     let items: Vec<store::Item> =
-        cards.iter().map(|c| store::Item { ident: c.id.clone(), section: c.section.clone(), label: c.label.clone(), meta: c.meta.clone() }).collect();
+        cards.iter().map(|c| store::Item { ident: c.id.clone(), section: c.section.clone(), label: c.label.clone(), meta: c.meta.clone(), at: c.at }).collect();
     if let Err(e) = store::open().and_then(|mut db| store::save_items(&mut db, &tv.ip, &source, &items)) {
         tveee_core::tlog!("iPlayer: list not saved: {e}");
     }
@@ -174,6 +188,13 @@ pub fn list(tv: &Tv, page: &Page, highlighted: Option<&str>) -> Result<ContextLi
     }
     let mut l = to_list(&had.cards, highlighted);
     l.key = key_of(page, had.at);
+    // a card on the home screen opens a page, whose list follows; elsewhere
+    // there's the way back
+    if page.path.is_empty() {
+        l.items.iter_mut().for_each(|i| i.folder = true);
+    } else {
+        add_back(&mut l);
+    }
     // a programme's page is headed by its name (its play button's heading)
     if let (Some(_), Some(first)) = (page.programme(), had.cards.first()) {
         l.title.clone_from(&first.section);
@@ -182,6 +203,127 @@ pub fn list(tv: &Tv, page: &Page, highlighted: Option<&str>) -> Result<ContextLi
         l.title = format!("{} (read {} ago)", l.title, ago(age));
     }
     Ok(l)
+}
+
+/// The way back, as the list's first item and as its "up" (←).
+fn add_back(l: &mut ContextList) {
+    let go = Go::Link(format!("{LINK}{BACK}"));
+    l.items.insert(0, ListItem { id: BACK.into(), label: "‹ Back".into(), meta: None, folder: true, section: None, go: go.clone() });
+    // on the app's highlight, else past the way back
+    l.at = Some(l.at.map_or(1, |at| at + 1).min(l.items.len() - 1));
+    l.up = Some(("iplayer-back".into(), go));
+}
+
+/// The highlight a page's address names.
+fn highlight(url: &str) -> Option<&str> {
+    url.split_once('#').map(|(_, f)| f).filter(|f| !f.is_empty())
+}
+
+/// `page`'s address once it has drawn (it names a highlight then), if it
+/// hasn't been read before: a dump of a page still coming up is no use.
+pub(crate) fn drawn(tv: &Tv, page: &Page, url: String) -> Result<String> {
+    if highlight(&url).is_some() || kept(tv, page).is_some() {
+        return Ok(url);
+    }
+    let until = Instant::now() + SETTLE;
+    let mut url = url;
+    while highlight(&url).is_none() && Instant::now() < until {
+        std::thread::sleep(POLL);
+        match crate::iplayer::page(tv)? {
+            Some(now) if Page::of(&now).as_ref() == Some(page) => url = now,
+            _ => break,
+        }
+    }
+    Ok(url)
+}
+
+/// The arrow that takes the highlight a step from `from` towards `to` (row,
+/// column). From somewhere that isn't an entry (a tab, a button between):
+/// up if `to` is the topmost, else down.
+pub fn step(from: Option<(u32, u32)>, to: (u32, u32), topmost: bool) -> u32 {
+    match from {
+        None if topmost => UP,
+        None => DOWN,
+        Some((row, _)) if row > to.0 => UP,
+        Some((row, _)) if row < to.0 => DOWN,
+        Some((_, column)) if column > to.1 => LEFT,
+        Some(_) => RIGHT,
+    }
+}
+
+/// The arrow out of somewhere known that [`step`] would get wrong: the side
+/// menu (opened by a Left too many: the featured cards move on their own)
+/// closes to the right, and the featured ones' watchlist button is above
+/// their cards.
+pub fn way_out(highlighted: &str) -> Option<u32> {
+    if highlighted.starts_with("primary-nav") { Some(RIGHT) } else { (highlighted.starts_with("hero:") && highlighted.ends_with(":add")).then_some(DOWN) }
+}
+
+/// Walk the TV's highlight to entry `id` of the page it's on.
+pub fn walk(tv: &Tv, id: &str) -> Result<()> {
+    let here = || -> Result<(Page, Option<String>)> {
+        let url = crate::iplayer::page(tv)?.unwrap_or_default();
+        let Some(page) = Page::of(&url) else { return failed("iPlayer isn't on a page with programmes any more") };
+        Ok((page, highlight(&url).map(str::to_string)))
+    };
+    let (page, mut at) = here()?;
+    let cards = kept(tv, &page).map(|k| k.cards).unwrap_or_default();
+    let Some(to) = cards.iter().find(|c| c.id == id) else { return failed("the TV has moved to another page: nothing chosen") };
+    let topmost = cards.first().is_some_and(|c| c.id == id);
+    for _ in 0..PRESSES {
+        if at.as_deref() == Some(id) {
+            return Ok(());
+        }
+        let from = at.as_deref().and_then(|h| cards.iter().find(|c| c.id == h).map(|c| c.at).or_else(|| place_of(h)));
+        // no highlight to go by: pressing blind could end up anywhere
+        let Some(h) = at.as_deref() else { return failed("highlight something on the TV first, then choose again") };
+        tv.keyevent(way_out(h).unwrap_or_else(|| step(from, to.at, topmost)))?;
+        let until = Instant::now() + SETTLE;
+        loop {
+            std::thread::sleep(POLL);
+            let (now, highlighted) = here()?;
+            if now != page {
+                return failed("the TV left the page on the way: nothing chosen");
+            }
+            if highlighted.is_some() && highlighted != at {
+                at = highlighted;
+                break;
+            }
+            if Instant::now() >= until {
+                return failed("the TV's highlight stopped short of it: nothing chosen");
+            }
+        }
+    }
+    failed("couldn't get the TV's highlight to it: nothing chosen")
+}
+
+/// Wait (a while) for another page than `before` to have drawn.
+fn moved_from(tv: &Tv, before: Option<&Page>) -> Result<()> {
+    let until = Instant::now() + SETTLE;
+    while Instant::now() < until {
+        std::thread::sleep(POLL);
+        let url = crate::iplayer::page(tv)?.unwrap_or_default();
+        if Page::of(&url).as_ref() != before && highlight(&url).is_some() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Do what the list's item `id` says: go back, or walk to the entry and
+/// press OK.
+pub fn choose(tv: &Tv, id: &str) -> Result<String> {
+    let before = crate::iplayer::page(tv)?.as_deref().and_then(Page::of);
+    if id == BACK {
+        tv.keyevent(KEY_BACK)?;
+        moved_from(tv, before.as_ref())?;
+        return Ok("went back".into());
+    }
+    walk(tv, id)?;
+    tv.keyevent(OK)?;
+    moved_from(tv, before.as_ref())?;
+    let name = before.and_then(|p| kept(tv, &p)).and_then(|k| k.cards.into_iter().find(|c| c.id == id)).map_or_else(|| id.to_string(), |c| c.label);
+    Ok(format!("chose {}", name.chars().take(50).collect::<String>()))
 }
 
 fn ago(seconds: i64) -> String {
@@ -236,6 +378,14 @@ struct Node {
     id: String,
     says: String,
     within: Vec<String>,
+    /// Its top and left on the page.
+    corner: (u32, u32),
+}
+
+/// The top and left of bounds written "[left,top][right,bottom]".
+fn corner(bounds: &str) -> Option<(u32, u32)> {
+    let (left, top) = bounds.strip_prefix('[')?.split_once(']')?.0.split_once(',')?;
+    Some((top.parse().ok()?, left.parse().ok()?))
 }
 
 /// Each node of a dump, in order. (A `<` or `>` in what a node says is
@@ -252,7 +402,12 @@ fn nodes(dump: &str) -> Vec<Node> {
             continue;
         }
         let id = attribute(tag, "resource-id").unwrap_or_default();
-        found.push(Node { id: id.clone(), says: attribute(tag, "content-desc").unwrap_or_default(), within: within.clone() });
+        found.push(Node {
+            id: id.clone(),
+            says: attribute(tag, "content-desc").unwrap_or_default(),
+            within: within.clone(),
+            corner: attribute(tag, "bounds").and_then(|b| corner(&b)).unwrap_or_default(),
+        });
         if !tag.trim_end().ends_with("/>") {
             within.push(id);
         }
@@ -305,7 +460,9 @@ pub fn cards(dump: &str, page: &Page) -> Vec<Card> {
             let row_id = n.id.split_once(':').map_or("", |(r, _)| r);
             let mut text = n.says.trim();
             // the featured ones say "Title. Blurb. ...": the title will do
+            // (the one showing says it's a slideshow first, while it is one)
             if row_id == "hero" {
+                text = text.strip_prefix("Automatic slideshow. ").unwrap_or(text);
                 text = text.split(". ").next().unwrap_or(text);
             }
             // a play button repeats the page's name
@@ -313,7 +470,7 @@ pub fn cards(dump: &str, page: &Page) -> Vec<Card> {
                 text = text.strip_prefix(name).unwrap_or(text).trim();
             }
             let (label, meta) = split_length(text);
-            let at = place_of(&n.id).unwrap_or_default();
+            let at = place_of(&n.id).unwrap_or(n.corner);
             (!label.is_empty()).then(|| Card { id: n.id.clone(), section: heading(n, row_id), label: label.into(), meta: meta.map(str::to_string), at })
         })
         .collect();
@@ -358,7 +515,7 @@ mod tests {
 <node resource-id="editorial:b00mx9xb:1:1" content-desc="Food MasterChef" />
 <node resource-id="hero:m002zl60:0:add" content-desc="Add to Watchlist" />
 <node resource-id="hero:p08gpftk:1:card" content-desc="Mandy. Mandy rarely dabbles. Comedy." />
-<node resource-id="hero:m002zl60:0:card" content-desc="Blue Planet III. Venture deeper." />
+<node resource-id="hero:m002zl60:0:card" content-desc="Automatic slideshow. Blue Planet III. Venture deeper." />
 <node resource-id="watching:m00328sr:3:1" content-desc="Next episode Only Connect" />"#;
 
     fn page(url: &str) -> Page {
@@ -393,6 +550,30 @@ mod tests {
         let found = cards(NESTED, &page("https://x/tap/telly/iplayer/categories/comedy"));
         let seen: Vec<(&str, &str)> = found.iter().map(|c| (c.section.as_str(), c.label.as_str())).collect();
         assert_eq!(seen, [("Comedy", "One"), ("Programmes", "Two <b>")]);
+    }
+
+    #[test]
+    fn steps_towards_an_entry() {
+        // the play button, then a grid of three across
+        let (cta, first, fifth) = ((352, 56), (662, 64), (990, 422));
+        assert_eq!(step(Some(cta), fifth, false), DOWN);
+        assert_eq!(step(Some(first), fifth, false), DOWN);
+        assert_eq!(step(Some((990, 64)), fifth, false), RIGHT);
+        assert_eq!(step(Some((990, 780)), fifth, false), LEFT);
+        assert_eq!(step(Some(fifth), cta, true), UP);
+        // on a tab or a button between: not an entry
+        assert_eq!((step(None, cta, true), step(None, fifth, false)), (UP, DOWN));
+        assert_eq!(corner("[64,990][1280,720]"), Some((990, 64)));
+        assert_eq!((way_out("primary-nav:home"), way_out("hero:m0000001:0:add"), way_out("add-button")), (Some(RIGHT), Some(DOWN), None));
+    }
+
+    #[test]
+    fn offers_the_way_back_off_the_home_screen() {
+        let card = Card { id: "m0000001".into(), section: "S".into(), label: "One".into(), meta: None, at: (1, 1) };
+        let mut l = to_list(std::slice::from_ref(&card), None);
+        add_back(&mut l);
+        assert_eq!((l.items[0].label.as_str(), l.items[0].folder, l.items.len(), l.at), ("‹ Back", true, 2, Some(1)));
+        assert!(l.up.is_some());
     }
 
     #[test]

@@ -221,6 +221,10 @@ pub fn follow(tv: &Tv, changed: &dyn Fn(&str), go: &dyn Fn() -> bool) -> Result<
                 news = false;
                 let before = lock(&LIVE).replace(pages.clone()).unwrap_or_default();
                 if pages.arrived.is_none() && before.arrived.is_none() {
+                    // another page: its list, without waiting for the refresh
+                    if browse::Page::of(&pages.url) != browse::Page::of(&before.url) {
+                        changed("iPlayer: another page");
+                    }
                     continue;
                 }
                 let clock = (now + u32::try_from(began.elapsed().as_secs()).unwrap_or_default()) % 86400;
@@ -257,7 +261,7 @@ pub fn follow(tv: &Tv, changed: &dyn Fn(&str), go: &dyn Fn() -> bool) -> Result<
     ended
 }
 
-fn page(tv: &Tv) -> Result<Option<String>> {
+pub(crate) fn page(tv: &Tv) -> Result<Option<String>> {
     if let Some(p) = lock(&LIVE).as_ref() {
         return Ok(Some(p.url.clone()));
     }
@@ -269,7 +273,7 @@ fn page(tv: &Tv) -> Result<Option<String>> {
 
 /// The profiles as the store keeps them.
 fn to_items(found: &[Profile]) -> Vec<store::Item> {
-    found.iter().map(|p| store::Item { ident: p.id.clone(), section: String::new(), label: p.name.clone(), meta: None }).collect()
+    found.iter().map(|p| store::Item { ident: p.id.clone(), section: String::new(), label: p.name.clone(), meta: None, at: (0, 0) }).collect()
 }
 
 fn from_items(items: Vec<store::Item>) -> Vec<Profile> {
@@ -359,8 +363,9 @@ pub fn to_list(found: &[Profile]) -> ContextList {
 pub fn list(tv: &Tv) -> Result<Option<ContextList>> {
     let Some(url) = page(tv)? else { return Ok(None) };
     let Some(highlighted) = selection(&url) else {
-        let highlighted = url.split_once('#').map(|(_, f)| f);
-        return browse::Page::of(&url).map(|p| browse::list(tv, &p, highlighted)).transpose();
+        let Some(p) = browse::Page::of(&url) else { return Ok(None) };
+        let url = browse::drawn(tv, &p, url)?;
+        return browse::list(tv, &p, url.split_once('#').map(|(_, f)| f)).map(Some);
     };
     // those read before will do if the highlighted one is among them
     let mut found = read_screen(tv, |seen| will_do(seen, highlighted))?;
@@ -379,8 +384,8 @@ pub fn steps(found: &[Profile], from: &str, id: &str) -> Option<(u32, usize)> {
 
 /// Choose the profile an item's link names; None: not one of these links.
 pub fn choose(tv: &Tv, link: &str) -> Option<Result<String>> {
-    if link.starts_with(browse::LINK) {
-        return Some(Ok("choosing a programme isn't built yet: pick it with the TV's remote, or remote mode".into()));
+    if let Some(id) = link.strip_prefix(browse::LINK) {
+        return Some(browse::choose(tv, id));
     }
     link.strip_prefix(LINK).map(|id| walk_to(tv, id))
 }
