@@ -221,9 +221,11 @@ pub fn follow(tv: &Tv, changed: &dyn Fn(&str), go: &dyn Fn() -> bool) -> Result<
                         }
                         changed("iPlayer: opened the highlighted profile");
                     }
-                    (arrived, _) => {
-                        // just come up: read the names ready for the list
-                        if arrived.is_some() && arrived != before.arrived && asking().is_some() {
+                    _ => {
+                        // read the names ready for the list, once the page
+                        // has drawn them (it highlights one): not before
+                        let drawn = selection(&pages.url).flatten().is_some_and(|h| !lock(&SEEN).iter().any(|p| p.id == h));
+                        if drawn {
                             let tv = Tv { ip: tv.ip.clone() };
                             std::thread::spawn(move || {
                                 if let Err(e) = read_screen(&tv, |_| false) {

@@ -116,15 +116,16 @@ impl App {
 
     /// Open the list when the app in front asks something it answers
     /// (iPlayer's "who's watching?"), once each time it asks, and close it
-    /// when the question has gone. Not over another pop-up, nor in remote
-    /// mode, where the keys are the TV's.
+    /// when the question has gone. It takes the launcher's place (the app
+    /// may just have been started from it), but not another pop-up's, nor
+    /// in remote mode, where the keys are the TV's.
     pub(super) fn list_ask(&mut self, actions: &Handle) {
         let asking = self.st.snap.as_ref().and_then(|s| s.asking.clone());
         if asking == self.list.asked {
             return;
         }
         match (&asking, self.overlay) {
-            (Some(_), Overlay::None) if self.mode != Mode::Remote => self.open_list(actions),
+            (Some(_), Overlay::None | Overlay::Apps { .. }) if self.mode != Mode::Remote => self.open_list(actions),
             // already open (the app's list): read what it asks
             (Some(_), Overlay::List { .. }) => _ = actions.send(Action::LoadList),
             (Some(_), _) => return,
