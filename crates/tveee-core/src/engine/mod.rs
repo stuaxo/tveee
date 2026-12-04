@@ -203,6 +203,9 @@ pub struct Snapshot {
     /// A question the app has on screen that its list answers
     /// ([`crate::provider::Player::asking`]).
     pub asking: Option<String>,
+    /// The package of the app the one in front is showing, if it hosts
+    /// others (iPlayer, in the NetTV browser).
+    pub hosted: Option<String>,
 }
 
 /// The package of the app in front in a snapshot.
