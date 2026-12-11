@@ -324,6 +324,9 @@ crates beyond std.
   `alt+i` info, `alt+g` guide, `alt+s` subtitles, `alt+t` teletext, `alt+p`
   play/pause, `alt+x` stop, `alt+↑↓` channel, `alt+←→` rewind and fast
   forward, `alt+-` `alt+=` volume, `alt+n` mute, and `F5`-`F8` the colours.
+  It is modal: the pad, typing and `tab` stay in it, and anything else you
+  do (`^p`, clicking a memory figure, a bar, a button on the card) leaves it
+  for player mode.
 - **Lists** move the same way everywhere: ↑↓, PgUp/PgDn, Home/End.
   - `:` or `ctrl+p`: every command, found by typing; it opens over whatever
     is open and closes back to it.

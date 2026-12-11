@@ -2189,6 +2189,26 @@ fn remote_mode_is_unmistakable() {
     }
     a.mode = Mode::Remote;
     let _ = screen(&mut a, DESKTOP);
+    // remote mode is modal: the pad's keys stay in it, anything else leaves it
+    let h = Handle::new(std::sync::mpsc::channel().0, Arc::new(Mutex::new(Arc::new(TvState::seeded(None)))));
+    a.apply(Input::Do(Action::Key(19)), &h);
+    a.apply(Input::Do(Action::Volume(1)), &h);
+    assert_eq!(a.mode, Mode::Remote);
+    let _ = screen(&mut a, DESKTOP);
+    let spot = |a: &App, want: &dyn Fn(&Hit) -> bool| a.hits.iter().find(|(_, hit)| want(hit)).map(|(r, _)| (r.x, r.y));
+    let (x, y) = spot(&a, &|hit| *hit == Hit::Input(Input::OpenPalette)).expect("the commands");
+    a.click(x, y, &h);
+    assert_eq!((a.mode, a.overlay), (Mode::Player, Overlay::Palette(0)), "clicking commands leaves it");
+    a.mode = Mode::Remote;
+    a.overlay = Overlay::None;
+    let _ = screen(&mut a, DESKTOP);
+    if let Some((x, y)) = spot(&a, &|hit| matches!(hit, Hit::Progress { .. } | Hit::Chip(_))) {
+        a.click(x, y, &h);
+        assert_eq!(a.mode, Mode::Player, "clicking the bar or a chip leaves it");
+    }
+    a.mode = Mode::Remote;
+    a.overlay = Overlay::None;
+    let _ = screen(&mut a, DESKTOP);
     // each extra button sends its key, as its row says
     let at = |key: u32| a.hits.iter().any(|(_, h)| *h == Hit::Input(Input::Do(Action::Key(key))));
     for key in [82, 165, 172, 175, 233, 166, 167, 89, 90, 86, 164] {
