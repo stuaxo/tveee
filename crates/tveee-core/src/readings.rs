@@ -1,5 +1,5 @@
 //! Readings from the TV: a shell command and what its answer means, in one
-//! place (see the plan's part 7). Each reading asks only for the lines it
+//! place. Each reading asks only for the lines it
 //! needs (`grep`): `dumpsys window` is ~23 KB, the lines read from it ~0.6 KB;
 //! `dumpsys power` ~6 KB, its line 21 bytes.
 //!
