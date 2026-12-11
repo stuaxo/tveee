@@ -2170,7 +2170,7 @@ fn remote_mode_is_unmistakable() {
     term.draw(|f| a.draw(f)).unwrap();
     let corner = term.backend().buffer()[(0, 0)].clone();
     assert_eq!((corner.symbol(), corner.fg), ("┏", Color::Magenta));
-    for want in ["REMOTE: keys go to the TV", "REMOTE MODE: every key you press goes to the TV", "menu", "guide", "alt+ m menu"] {
+    for want in ["REMOTE: keys go to the TV", "REMOTE MODE: every key you press goes to the TV", "menu", "guide", "alt+ m menu", "p play x stop"] {
         assert!(s.contains(want), "no '{want}':\n{s}");
     }
     // the status line is the banner, in colour, from edge to edge
@@ -2186,4 +2186,19 @@ fn remote_mode_is_unmistakable() {
     assert_eq!(super::keymap::remote_input(KeyCode::Char('m'), KeyModifiers::NONE), Input::Do(Action::Text("m".into())));
     assert_eq!(super::keymap::remote_input(KeyCode::Up, KeyModifiers::ALT), Input::Do(Action::Key(166)));
     assert_eq!(super::keymap::remote_input(KeyCode::Up, KeyModifiers::NONE), Input::Do(Action::Key(19)));
+}
+
+/// Remote mode in an 80-column terminal: the remote is below what's
+/// playing, in view, and its buttons answer clicks.
+#[test]
+fn remote_pad_in_80_columns() {
+    for (name, size) in [("24_rows", (80, 24)), ("30_rows", (80, 30))] {
+        let mut a = app(kodi_busy());
+        a.mode = Mode::Remote;
+        let s = screen(&mut a, size);
+        insta::assert_snapshot!(name, s);
+        let at = |key: u32| a.hits.iter().find(|(_, h)| *h == Hit::Input(Input::Do(Action::Key(key)))).map(|(r, _)| *r);
+        let (up, ok) = (at(19).expect("up"), at(23).expect("ok"));
+        assert!(up.bottom() <= size.1 && ok.bottom() <= size.1 && ok.right() <= size.0, "{s}");
+    }
 }

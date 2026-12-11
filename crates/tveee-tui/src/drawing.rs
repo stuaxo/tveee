@@ -16,7 +16,7 @@ pub fn is_wide(area: Rect) -> bool {
 /// What the main screen shows besides what's playing, each how tall it
 /// wants to be (the Ambilight's depends on its width).
 pub struct Wants<'a> {
-    /// The remote's D-pad (remote mode; wide screens only).
+    /// The remote's D-pad (remote mode).
     pub dpad: bool,
     pub preview: bool,
     pub ambilight: Option<&'a dyn Fn(u16) -> u16>,
@@ -48,8 +48,8 @@ pub struct MainLayout {
 /// (no gap above the keys), `footer_rows` of keys, and the panels `wants`
 /// asks for. Wide: a column on the right, top to bottom D-pad, preview,
 /// Ambilight, system, each as tall as it wants while there's room. Narrow:
-/// below the card, from the bottom up preview, Ambilight, system, each
-/// leaving the card at least 4 rows (no D-pad: the keys are the remote).
+/// below the card, from the bottom up D-pad, preview, Ambilight, system,
+/// each leaving the card at least 4 rows (a short D-pad shows its top rows).
 pub fn main_layout(area: Rect, small: bool, footer_rows: u16, wants: &Wants) -> MainLayout {
     let [spine, body, _, footer, status] = Layout::vertical([
         Constraint::Length(1),
@@ -96,6 +96,12 @@ pub fn main_layout(area: Rect, small: bool, footer_rows: u16, wants: &Wants) -> 
             (panel, top)
         };
         let mut rest = body;
+        // the remote, where the keys are (as many of its rows as fit)
+        if wants.dpad && rest.height >= 4 + 4 {
+            let (panel, top) = below(rest, DPAD_ROWS);
+            out.dpad = Some(panel);
+            rest = top;
+        }
         if wants.preview {
             let (panel, top) = below(rest, (rest.height / 2).clamp(6, 14));
             out.preview = Some(panel);
@@ -872,6 +878,9 @@ impl App {
             .border_style(Style::new().fg(Color::Magenta));
         let inner = block.inner(area);
         f.render_widget(block, area);
+        // the pad is 44 cells across: centred where there's more room
+        let left = inner.width.saturating_sub(44) / 2;
+        let inner = Rect { x: inner.x + left, width: inner.width - left, ..inner };
         // (row, column, label, what it does): columns of 7 cells
         let keys: [(u16, u16, &str, Action); 22] = [
             (0, 1, "  ↑  ", Key(19)),
@@ -918,9 +927,9 @@ impl App {
             self.hits.push((r, Hit::Input(Input::Do(act))));
         }
         // what the keyboard does for the buttons it has no key for
-        let hint = Rect { x: inner.x + 1, y: inner.y + 5, width: inner.width.saturating_sub(2), height: 2 };
-        let text = "alt+ m menu  i info  g guide  p play  x stop  s subs  t text  n mute  -/= vol  ↑↓ ch  ←→ rw/ff   F5-F8 colours";
-        f.render_widget(Paragraph::new(text).style(Style::new().fg(Color::Magenta)).wrap(ratatui::widgets::Wrap { trim: true }), hint);
+        let hint = Rect { x: inner.x + 1, y: inner.y + 5, width: inner.width.saturating_sub(2).min(43), height: 2 };
+        let text = "alt+ m menu i info g guide s subs t text\np play x stop n mute -/= vol ↑↓ch ←→rw/ff";
+        f.render_widget(Paragraph::new(text).style(Style::new().fg(Color::Magenta)), hint);
     }
 
     /// The top line ([`spine`]), each part clickable.

@@ -10,8 +10,8 @@ expression: s
 ┃audio    AAC-LC  AAC                                                   ┃          ↓            del   vol-   mute     ┃┃
 ┃do        t  list   /  search                                          ┃   F5     F6     F7     F8   text   subs     ┃┃
 ┃                                                                       ┃ menu   info   guide    rw     ff   stop     ┃┃
-┃volume   ━━━━━━━━━━━━━━━━┃─────────────────────── 24/60                ┃ alt+ m menu  i info  g guide  p play  x     ┃┃
-┃                                                                       ┃ stop  s subs  t text  n mute  -/= vol  ↑↓   ┃┃
+┃volume   ━━━━━━━━━━━━━━━━┃─────────────────────── 24/60                ┃ alt+ m menu i info g guide s subs t text    ┃┃
+┃                                                                       ┃ p play x stop n mute -/= vol ↑↓ch ←→rw/ff   ┃┃
 ┃                                                                       ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛┃
 ┃                                                                       ┌ system - i hides, I pauses ─────────────────┐┃
 ┃                                                                       │power    Awake   up 3h 40m                   │┃
