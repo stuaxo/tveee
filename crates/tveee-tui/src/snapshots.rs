@@ -2154,3 +2154,36 @@ fn a_links_menu() {
     assert_eq!(a.list.filter, "hack ");
     assert!(!matches!(a.overlay, Overlay::LinkMenu { .. }));
 }
+
+/// Remote mode shows all over, so keys aren't sent by accident: a thick
+/// magenta frame, a banner on the status line, and the pad of every button
+/// with the keys that press them.
+#[test]
+fn remote_mode_is_unmistakable() {
+    let mut a = app(kodi_paused());
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(DESKTOP.0, DESKTOP.1)).unwrap();
+    term.draw(|f| a.draw(f)).unwrap();
+    let corner = term.backend().buffer()[(0, 0)].clone();
+    assert_eq!((corner.symbol(), corner.fg), ("┌", Color::DarkGray));
+    a.mode = Mode::Remote;
+    let s = screen(&mut a, DESKTOP);
+    term.draw(|f| a.draw(f)).unwrap();
+    let corner = term.backend().buffer()[(0, 0)].clone();
+    assert_eq!((corner.symbol(), corner.fg), ("┏", Color::Magenta));
+    for want in ["REMOTE: keys go to the TV", "REMOTE MODE: every key you press goes to the TV", "menu", "guide", "alt+ m menu"] {
+        assert!(s.contains(want), "no '{want}':\n{s}");
+    }
+    // the status line is the banner, in colour, from edge to edge
+    let y = DESKTOP.1 - 2;
+    assert_eq!(term.backend().buffer()[(2, y)].bg, Color::Magenta);
+    // each extra button sends its key, as its row says
+    let at = |key: u32| a.hits.iter().any(|(_, h)| *h == Hit::Input(Input::Do(Action::Key(key))));
+    for key in [82, 165, 172, 175, 233, 166, 167, 89, 90, 86, 164] {
+        assert!(at(key), "no button for key {key}");
+    }
+    // and the keyboard does the same
+    assert_eq!(super::keymap::remote_input(KeyCode::Char('m'), KeyModifiers::ALT), Input::Do(Action::Key(82)));
+    assert_eq!(super::keymap::remote_input(KeyCode::Char('m'), KeyModifiers::NONE), Input::Do(Action::Text("m".into())));
+    assert_eq!(super::keymap::remote_input(KeyCode::Up, KeyModifiers::ALT), Input::Do(Action::Key(166)));
+    assert_eq!(super::keymap::remote_input(KeyCode::Up, KeyModifiers::NONE), Input::Do(Action::Key(19)));
+}

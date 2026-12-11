@@ -2,7 +2,7 @@
 source: crates/tveee-tui/src/snapshots.rs
 expression: s
 ---
-┌ keys - any other key closes ──────────────── 1-14 of 258 ┐
+┌ keys - any other key closes ──────────────── 1-14 of 272 ┐
 │ everywhere                                               ┃
 │   ^P       commands (over whatever is open; back to it   │
 │            after)                                        │

@@ -61,6 +61,8 @@ const NAMES: &[(u32, &str)] = &[
     (167, "CHANNEL_DOWN"),
     (172, "GUIDE"),
     (165, "INFO"),
+    (175, "CAPTIONS"),
+    (233, "TV_TELETEXT"),
 ];
 
 /// Never sent raw: power and sleep behave differently from a real remote.

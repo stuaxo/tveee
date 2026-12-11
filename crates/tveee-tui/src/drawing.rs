@@ -312,10 +312,14 @@ pub(super) fn buttons(mode: Mode, exact: bool, ambilight: bool) -> Vec<Button> {
                 button("tab", "player mode", ToggleMode),
                 button("^p", "cmds", Input::OpenPalette),
                 button("^c", "quit", Quit),
+                button("alt+m", "menu", Do(Key(82))),
+                button("alt+i", "info", Do(Key(165))),
+                button("alt+g", "guide", Do(Key(172))),
+                button("F5-8", "colours", Do(Key(183))),
                 button("", "play/pause", Do(PlayPause)),
                 button("", "vol+", Do(Volume(1))),
                 button("", "vol-", Do(Volume(-1))),
-                button("", "info", Input::ToggleInfo),
+                button("", "tveee info", Input::ToggleInfo),
                 button("", "ambilight", Input::ToggleAmbilight),
                 button("", "preview", Input::TogglePreview),
                 button("", "apps", Input::OpenApps),
@@ -381,7 +385,7 @@ const DROP_FIRST: &[&str] = &[
 pub(super) fn one_row(mut bs: Vec<Button>, width: u16) -> Vec<Button> {
     let fits = |bs: &[Button]| flow(bs, width).iter().all(|(r, _)| *r == 0);
     // player mode's own order of going: the panels, then the rest
-    let player_first = ["preview", "options", "info", "ambilight", "more", "back", "home", "search", "apps", "guide", "mute"];
+    let player_first = ["colours", "menu", "preview", "options", "info", "ambilight", "more", "back", "home", "search", "apps", "guide", "mute"];
     let order: Vec<&str> = player_first.iter().chain(DROP_FIRST).copied().collect();
     for label in order {
         if fits(&bs) {
@@ -429,8 +433,9 @@ pub(super) fn predict(mut p: tveee_core::devtools::Progress, secs: f64) -> tveee
 /// own on the right.
 pub(super) const SIDE_FROM: u16 = 100;
 
-/// The D-pad's height: three rows of keys and a border.
-const DPAD_ROWS: u16 = 6;
+/// The remote pad's height: five rows of keys, two of what the keyboard
+/// does for them, and a border.
+const DPAD_ROWS: u16 = 9;
 
 /// A small pane (an editor split, a corner of the screen): one row of keys.
 pub(super) fn compact(area: ratatui::layout::Rect) -> bool {
@@ -748,26 +753,27 @@ impl App {
         if let Some(m) = &meter {
             outer = outer.title(m.clone());
         }
+        // remote mode shows all over: a thick magenta frame, and its tag says
+        // what the keys do (short where the room is)
+        let tag = match self.mode {
+            Mode::Player => " player ".to_string(),
+            Mode::Remote if f.area().width >= 90 => " REMOTE: keys go to the TV, tab: player ".to_string(),
+            Mode::Remote => " REMOTE ".to_string(),
+        };
+        let remote = self.mode == Mode::Remote;
         let outer = outer
-            .title(
-                Line::from(match self.mode {
-                    Mode::Player => " player ",
-                    Mode::Remote => " remote ",
-                })
-                .right_aligned()
-                .style(Style::new().fg(Color::Black).bg(match self.mode {
-                    Mode::Player => Color::Cyan,
-                    Mode::Remote => Color::Magenta,
-                })),
-            )
-            .border_style(Style::new().fg(Color::DarkGray));
+            .title(Line::from(tag.clone()).right_aligned().style(
+                Style::new().fg(Color::Black).bg(if remote { Color::Magenta } else { Color::Cyan }).add_modifier(if remote {
+                    Modifier::BOLD
+                } else {
+                    Modifier::empty()
+                }),
+            ))
+            .border_type(if remote { BorderType::Thick } else { BorderType::Plain })
+            .border_style(if remote { Style::new().fg(Color::Magenta) } else { Style::new().fg(Color::DarkGray) });
         let area = outer.inner(f.area());
         f.render_widget(outer, f.area());
         // the mode's tag (top right): a click switches mode
-        let tag = match self.mode {
-            Mode::Player => " player ",
-            Mode::Remote => " remote ",
-        };
         let w = u16::try_from(tag.chars().count()).unwrap_or(0);
         let full = f.area();
         self.hits.push((ratatui::layout::Rect { x: full.right().saturating_sub(w + 1), y: full.y, width: w, height: 1 }, Hit::Input(Input::ToggleMode)));
@@ -835,6 +841,8 @@ impl App {
 
         let line = match &self.st.error {
             Some(e) => Line::from(format!("! {e}")).style(Style::new().fg(Color::Red)),
+            None if self.note.is_empty() && remote => Line::from(" REMOTE MODE: every key you press goes to the TV (tab: back to player mode) ")
+                .style(Style::new().fg(Color::Black).bg(Color::Magenta).bold()),
             None => Line::from(self.note.clone()).style(Style::new().add_modifier(Modifier::ITALIC)),
         };
         f.render_widget(Paragraph::new(line), status);
@@ -850,15 +858,22 @@ impl App {
         self.system.shown.unwrap_or(self.wide && read)
     }
 
-    /// The remote's keys to click (remote mode, wide screens): arrows and
-    /// OK, back, home, and play/pause and volume.
+    /// The remote's keys to click (remote mode, wide screens): the d-pad,
+    /// back, home and delete, play/pause and volume and channels, the
+    /// colour buttons, and the ones a keyboard has no key for, with what
+    /// types them.
     pub(super) fn draw_dpad(&mut self, f: &mut Frame, area: ratatui::layout::Rect) {
+        use super::keys::*;
         use Action::{Key, PlayPause, Volume};
-        let block = Block::bordered().title(" remote - click, or type ").border_style(Style::new().fg(Color::DarkGray));
+        let block = Block::bordered()
+            .border_type(BorderType::Thick)
+            .title(" REMOTE: every key you press goes to the TV ")
+            .title_style(Style::new().fg(Color::Black).bg(Color::Magenta).bold())
+            .border_style(Style::new().fg(Color::Magenta));
         let inner = block.inner(area);
         f.render_widget(block, area);
         // (row, column, label, what it does): columns of 7 cells
-        let keys: [(u16, u16, &str, Action); 11] = [
+        let keys: [(u16, u16, &str, Action); 22] = [
             (0, 1, "  ↑  ", Key(19)),
             (1, 0, "  ←  ", Key(21)),
             (1, 1, " ok  ", Key(KEY_OK)),
@@ -870,9 +885,19 @@ impl App {
             (0, 4, " ⏯   ", PlayPause),
             (1, 4, "vol+ ", Volume(1)),
             (2, 4, "vol- ", Volume(-1)),
+            (0, 5, " ch+ ", Key(KEY_CHANNEL_UP)),
+            (1, 5, " ch- ", Key(KEY_CHANNEL_DOWN)),
+            (2, 5, "mute ", Key(KEY_MUTE)),
+            (3, 4, "text ", Key(KEY_TELETEXT)),
+            (3, 5, "subs ", Key(KEY_SUBTITLES)),
+            (4, 0, "menu ", Key(KEY_MENU)),
+            (4, 1, "info ", Key(KEY_INFO)),
+            (4, 2, "guide", Key(KEY_GUIDE)),
+            (4, 3, "  rw ", Key(KEY_REWIND)),
+            (4, 4, "  ff ", Key(KEY_FAST_FORWARD)),
+            (4, 5, "stop ", Key(KEY_STOP)),
         ];
         // the colour buttons (teletext), each its colour, its key on it
-        use super::keys::{KEY_BLUE, KEY_GREEN, KEY_RED, KEY_YELLOW};
         let colours = [
             (0, "  F5 ", Color::Red, KEY_RED),
             (1, "  F6 ", Color::Green, KEY_GREEN),
@@ -892,6 +917,10 @@ impl App {
             f.render_widget(Paragraph::new(Span::styled(label, Style::new().fg(fg).bg(bg))), r);
             self.hits.push((r, Hit::Input(Input::Do(act))));
         }
+        // what the keyboard does for the buttons it has no key for
+        let hint = Rect { x: inner.x + 1, y: inner.y + 5, width: inner.width.saturating_sub(2), height: 2 };
+        let text = "alt+ m menu  i info  g guide  p play  x stop  s subs  t text  n mute  -/= vol  ↑↓ ch  ←→ rw/ff   F5-F8 colours";
+        f.render_widget(Paragraph::new(text).style(Style::new().fg(Color::Magenta)).wrap(ratatui::widgets::Wrap { trim: true }), hint);
     }
 
     /// The top line ([`spine`]), each part clickable.
