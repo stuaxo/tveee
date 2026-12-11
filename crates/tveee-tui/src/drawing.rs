@@ -408,6 +408,10 @@ pub(super) fn one_row(mut bs: Vec<Button>, width: u16) -> Vec<Button> {
 
 /// A button on the now-playing card: " key " and " what".
 fn chip_width(key: &str, text: &str) -> u16 {
+    // (no key, where keys go to the TV: just the words, as a button)
+    if key.is_empty() {
+        return u16::try_from(text.chars().count() + 2).unwrap_or(u16::MAX);
+    }
     u16::try_from(key.chars().count() + 2 + text.chars().count() + 1).unwrap_or(u16::MAX)
 }
 
@@ -476,11 +480,22 @@ fn mnemonic(key: &str) -> Span<'static> {
     Span::styled(format!("[{key}]"), Style::new().fg(Color::Yellow).bold())
 }
 
+/// A label with its key in it: `[F]ree`. Where the keys aren't live (remote
+/// mode sends them to the TV) it's the plain words, dim: still a click.
+/// `word` is what the label reads as without the key (`Free`).
+fn keyed(keys: bool, key: &str, before: &str, after: &str, word: &str) -> Vec<Span<'static>> {
+    if keys {
+        vec![Span::raw(before.to_string()), mnemonic(key), Span::raw(after.to_string())]
+    } else {
+        vec![Span::styled(word.to_string(), Style::new().fg(Color::DarkGray))]
+    }
+}
+
 /// The TV's health and the quick keys, always at the top: load (and
 /// whether it's rising), memory free (red when low) with [F]ree, the
 /// panel (Ambilight) if there is one, and [:] commands. Each part is a
 /// (text, what clicking it does).
-pub(super) fn spine(system: Option<&tveee_core::builtin::info::System>, panel: Option<&str>) -> Vec<(Vec<Span<'static>>, Option<Input>)> {
+pub(super) fn spine(system: Option<&tveee_core::builtin::info::System>, panel: Option<&str>, keys: bool) -> Vec<(Vec<Span<'static>>, Option<Input>)> {
     let dim = Style::new().fg(Color::DarkGray);
     let mut parts = Vec::new();
     if let Some((one, five, _)) = system.and_then(|s| s.load) {
@@ -499,14 +514,16 @@ pub(super) fn spine(system: Option<&tveee_core::builtin::info::System>, panel: O
             // under 150 MB the TV starts closing apps itself
             let low = m.available < 150 * 1024;
             let amount = Span::styled(tveee_core::builtin::info::size(m.available), if low { Style::new().fg(Color::Red).bold() } else { Style::new() });
-            parts.push((vec![amount, Span::raw(" "), mnemonic("F"), Span::raw("ree")], Some(free)));
+            let mut spans = vec![amount, Span::raw(" ")];
+            spans.extend(keyed(keys, "F", "", "ree", "Free"));
+            parts.push((spans, Some(free)));
         }
-        None => parts.push((vec![mnemonic("F"), Span::raw("ree memory")], Some(free))),
+        None => parts.push((keyed(keys, "F", "", "ree memory", "Free memory"), Some(free))),
     }
     if let Some(title) = panel {
-        parts.push((vec![mnemonic("l"), Span::raw(format!(" {title}"))], Some(Input::ToggleAmbilight)));
+        parts.push((keyed(keys, "l", "", &format!(" {title}"), title), Some(Input::ToggleAmbilight)));
     }
-    parts.push((vec![mnemonic(":"), Span::raw(" commands")], Some(Input::OpenPalette)));
+    parts.push((keyed(keys, ":", "", " commands", "commands"), Some(Input::OpenPalette)));
     parts
 }
 
@@ -939,7 +956,7 @@ impl App {
         let panel = self.panel_id().map(|_| self.panel_title());
         let mut x = area.x;
         let sep = Span::styled(" │ ", Style::new().fg(Color::DarkGray));
-        for (i, (spans, hit)) in spine(system, panel).into_iter().enumerate() {
+        for (i, (spans, hit)) in spine(system, panel, self.mode != Mode::Remote).into_iter().enumerate() {
             if i > 0 {
                 f.render_widget(
                     Paragraph::new(Line::from(sep.clone())),
@@ -1050,6 +1067,10 @@ impl App {
                                 if i > 0 {
                                     spans.push(Span::raw("  "));
                                 }
+                                if key.is_empty() {
+                                    spans.push(Span::styled(format!(" {text} "), Style::new().fg(Color::Black).bg(Color::DarkGray)));
+                                    continue;
+                                }
                                 spans.push(Span::styled(format!(" {key} "), Style::new().fg(Color::Black).bg(Color::Gray)));
                                 spans.push(Span::styled(format!(" {text}"), Style::new().fg(Color::Gray)));
                             }
@@ -1059,7 +1080,8 @@ impl App {
                     None => lines.push((Line::from("nothing playing that tveee recognises").italic(), None)),
                 }
                 if s.standby {
-                    lines.push((Line::from("press w to wake the TV").fg(Color::Yellow), None));
+                    let how = if self.mode == Mode::Remote { "the TV is asleep: tab to player mode, then w wakes it" } else { "press w to wake the TV" };
+                    lines.push((Line::from(how).fg(Color::Yellow), None));
                 }
                 lines.push((Line::default(), None));
                 let vol_w = width.saturating_sub(9 + 8).clamp(10, 40);
@@ -1178,6 +1200,10 @@ impl App {
         if live || provider.is_some() {
             out.push(("/".to_string(), "search".to_string(), Hit::Input(Input::OpenSearch)));
         }
+        // remote mode sends the keys to the TV: these are clicks only
+        if self.mode == Mode::Remote {
+            out.iter_mut().for_each(|(key, ..)| key.clear());
+        }
         out
     }
 
@@ -1199,7 +1225,10 @@ impl App {
 
     pub(super) fn draw_panel(&mut self, f: &mut Frame, area: ratatui::layout::Rect) {
         let title = if self.system.frozen.is_some() {
-            Line::from(vec![Span::raw(" system - "), Span::styled("paused", Style::new().fg(Color::Black).bg(Color::Yellow)), Span::raw(", I resumes ")])
+            let resume = if self.mode == Mode::Remote { " " } else { ", I resumes " };
+            Line::from(vec![Span::raw(" system - "), Span::styled("paused", Style::new().fg(Color::Black).bg(Color::Yellow)), Span::raw(resume)])
+        } else if self.mode == Mode::Remote {
+            Line::from(" system ")
         } else {
             Line::from(" system - i hides, I pauses ")
         };

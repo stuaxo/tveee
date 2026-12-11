@@ -3,17 +3,17 @@ source: crates/tveee-tui/src/snapshots.rs
 expression: s
 ---
 ┏ tveee ui - 192.168.1.19 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ●●● ━ REMOTE: keys go to the TV, tab: player ┓
-┃load 4.82▲ │ 310 MB [F]ree │ [:] commands                                                                             ┃
+┃load 4.82▲ │ 310 MB Free │ commands                                                                                   ┃
 ┃what     Paused in Kodi                                                ┏ REMOTE: every key you press goes to the TV ━┓┃
 ┃title    Episode 3 (Off-Road)                                          ┃          ↑           back    ⏯      ch+     ┃┃
 ┃progress ━━━━━━━━━━━━━━━━━━━━┃─────────────── 27:56 / 48:47 (57%)      ┃   ←     ok      →    home   vol+    ch-     ┃┃
 ┃audio    AAC-LC  AAC                                                   ┃          ↓            del   vol-   mute     ┃┃
-┃do        t  list   /  search                                          ┃   F5     F6     F7     F8   text   subs     ┃┃
+┃do        list    search                                               ┃   F5     F6     F7     F8   text   subs     ┃┃
 ┃                                                                       ┃ menu   info   guide    rw     ff   stop     ┃┃
 ┃volume   ━━━━━━━━━━━━━━━━┃─────────────────────── 24/60                ┃ alt+ m menu i info g guide s subs t text    ┃┃
 ┃                                                                       ┃ p play x stop n mute -/= vol ↑↓ch ←→rw/ff   ┃┃
 ┃                                                                       ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛┃
-┃                                                                       ┌ system - i hides, I pauses ─────────────────┐┃
+┃                                                                       ┌ system ─────────────────────────────────────┐┃
 ┃                                                                       │power    Awake   up 3h 40m                   │┃
 ┃                                                                       │app      [player] org.xbmc.kodi              │┃
 ┃                                                                       │memory   1032/1342 MB used, 310 MB free      │┃

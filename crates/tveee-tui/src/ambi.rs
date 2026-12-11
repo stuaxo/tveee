@@ -212,8 +212,12 @@ impl App {
                     whole(Line::from(why.clone()), None),
                     whole(
                         Line::from(vec![
-                            Span::styled(" P ", Style::new().fg(Color::Black).bg(Color::Yellow)),
-                            Span::raw(" pair now: the TV shows a PIN to type in"),
+                            if self.mode == Mode::Remote {
+                                Span::styled(" pair now ", Style::new().fg(Color::Black).bg(Color::DarkGray))
+                            } else {
+                                Span::styled(" P ", Style::new().fg(Color::Black).bg(Color::Yellow))
+                            },
+                            Span::raw(if self.mode == Mode::Remote { " the TV shows a PIN to type in" } else { " pair now: the TV shows a PIN to type in" }),
                         ]),
                         Some(Hit::Input(Input::Pair)),
                     ),
@@ -291,7 +295,11 @@ impl App {
         let (title, colour) = if cursor.is_some() {
             (format!(" {}: ←→ change, ⏎ colour, esc done ", self.panel_title()), Color::Yellow)
         } else {
-            (format!(" {} - L (or click) changes it, l hides ", self.panel_title()), Color::DarkGray)
+            if self.mode == Mode::Remote {
+                (format!(" {} - click to change ", self.panel_title()), Color::DarkGray)
+            } else {
+                (format!(" {} - L (or click) changes it, l hides ", self.panel_title()), Color::DarkGray)
+            }
         };
         let block = Block::bordered().title(title).border_style(Style::new().fg(colour));
         let inner = block.inner(area);

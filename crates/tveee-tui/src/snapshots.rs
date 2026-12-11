@@ -2176,6 +2176,19 @@ fn remote_mode_is_unmistakable() {
     // the status line is the banner, in colour, from edge to edge
     let y = DESKTOP.1 - 2;
     assert_eq!(term.backend().buffer()[(2, y)].bg, Color::Magenta);
+    // shortcuts that are the TV's now aren't shown as shortcuts: no [F]ree, [:]
+    // or "g guide", but the words stay (to click); player mode has them
+    for gone in ["[F]ree", "[:]", " g  guide", "hides", "i hides"] {
+        assert!(!s.contains(gone), "'{gone}' shown in remote mode:\n{s}");
+    }
+    assert!(s.contains("commands") && s.contains("system"), "{s}");
+    a.mode = Mode::Player;
+    let p = screen(&mut a, DESKTOP);
+    for shown in ["[F]ree", "[:] commands", "i hides, I pauses"] {
+        assert!(p.contains(shown), "'{shown}' missing in player mode:\n{p}");
+    }
+    a.mode = Mode::Remote;
+    let _ = screen(&mut a, DESKTOP);
     // each extra button sends its key, as its row says
     let at = |key: u32| a.hits.iter().any(|(_, h)| *h == Hit::Input(Input::Do(Action::Key(key))));
     for key in [82, 165, 172, 175, 233, 166, 167, 89, 90, 86, 164] {

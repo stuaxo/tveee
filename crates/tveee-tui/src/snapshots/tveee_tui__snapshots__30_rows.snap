@@ -3,12 +3,12 @@ source: crates/tveee-tui/src/snapshots.rs
 expression: s
 ---
 ┏ tveee ui - 192.168.1.19 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ●●● ━ REMOTE ┓
-┃load 4.82▲ │ 310 MB [F]ree │ [:] commands                                     ┃
+┃load 4.82▲ │ 310 MB Free │ commands                                           ┃
 ┃what     Paused in Kodi                                                       ┃
 ┃title    Episode 3 (Off-Road)                                                 ┃
 ┃progress ━━━━━━━━━━━━━━━━━━━━━━━━┃────────────────── 27:56 / 48:47 (57%)      ┃
 ┃audio    AAC-LC  AAC                                                          ┃
-┃do        t  list   /  search                                                 ┃
+┃do        list    search                                                      ┃
 ┃                                                                              ┃
 ┃volume   ━━━━━━━━━━━━━━━━┃─────────────────────── 24/60                       ┃
 ┃                                                                              ┃
