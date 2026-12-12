@@ -1,6 +1,6 @@
 [package]
 name = "tveee-plugin-kodi"
-version = "0.4.0"
+version = "0.5.0"
 description = "tveee plugin: Kodi (JSON-RPC: what's playing, exact seeking, tracks, library, artwork)"
 edition.workspace = true
 rust-version.workspace = true
