@@ -102,6 +102,8 @@ struct App {
     opts: Option<Vec<(String, bool)>>,
     /// What has been typed into the open prompt.
     prompt: String,
+    /// Pasted text waiting on the answer to [`Overlay::Paste`].
+    pasted: String,
     /// The search box's app choices, made when it opens.
     search_targets: Vec<SearchTarget>,
     /// An action still settling: its label stands in for the what line.
@@ -345,6 +347,8 @@ fn event_loop(term: &mut DefaultTerminal, app: &mut App, events: &Receiver<CoreE
                         KeyCode::Char(c) if c.is_ascii_digit() && app.prompt.len() < 8 => app.prompt.push(c),
                         _ => {}
                     }
+                } else if let Overlay::Paste { yes } = app.overlay {
+                    app.paste_key(yes, k.code, actions);
                 } else if let Overlay::Choose { id, sel } = app.overlay {
                     app.choose_key(id, sel, k.code, actions);
                 } else if let Overlay::Listing { id, mode, sel } = app.overlay {
@@ -385,13 +389,8 @@ fn event_loop(term: &mut DefaultTerminal, app: &mut App, events: &Receiver<CoreE
                 match app.overlay {
                     Overlay::Prompt(_) | Overlay::Search(_) => app.prompt.push_str(&paste_text(&p)),
                     Overlay::Palette(_) => app.palette.query.push_str(&paste_text(&p)),
-                    // remote mode: type it into the TV (what `input text` can)
-                    Overlay::None if app.mode == Mode::Remote => {
-                        let t: String = paste_text(&p).chars().filter(|c| c.is_ascii() && !c.is_ascii_control()).collect();
-                        if !t.is_empty() {
-                            let _ = actions.send(Action::Text(t));
-                        }
-                    }
+                    // either mode: typed on the TV (what `input text` can)
+                    Overlay::None => app.paste_to_tv(&p, actions),
                     _ => {}
                 }
             }
@@ -517,6 +516,7 @@ impl App {
             opts: None,
             palette: Default::default(),
             prompt: String::new(),
+            pasted: String::new(),
             search_targets: Vec::new(),
             settling: None,
             settle,
@@ -637,6 +637,45 @@ impl App {
             self.mode = Mode::Player;
             self.note = "left remote mode (tab goes back)".into();
         }
+    }
+
+    /// Pasted text for the TV: what `input text` can type, after asking
+    /// (unless that's turned off in the options).
+    fn paste_to_tv(&mut self, pasted: &str, actions: &Handle) {
+        let all = paste_text(pasted);
+        let t: String = all.chars().filter(|c| c.is_ascii() && !c.is_ascii_control()).collect();
+        if t.is_empty() {
+            self.note = if all.is_empty() { "nothing to paste".into() } else { "nothing the TV can type in that (ASCII only)".into() };
+            return;
+        }
+        if t.len() < all.chars().count() {
+            self.note = format!("{} characters the TV can't type were left out", all.chars().count() - t.len());
+        }
+        if self.opt(tveee_core::options::CONFIRM_PASTE) {
+            self.pasted = t;
+            self.overlay = Overlay::Paste { yes: true };
+        } else {
+            let _ = actions.send(Action::Text(t));
+        }
+    }
+
+    /// The pasted text answered: typed on the TV (y, ⏎ on Yes), or dropped.
+    fn paste_key(&mut self, yes: bool, code: KeyCode, actions: &Handle) {
+        match code {
+            KeyCode::Left | KeyCode::Right | KeyCode::Tab => self.overlay = Overlay::Paste { yes: !yes },
+            KeyCode::Char('y' | 'Y') => self.paste_send(actions),
+            KeyCode::Enter if yes => self.paste_send(actions),
+            _ => {
+                self.overlay = Overlay::None;
+                self.pasted.clear();
+                self.note = "paste cancelled".into();
+            }
+        }
+    }
+
+    fn paste_send(&mut self, actions: &Handle) {
+        self.overlay = Overlay::None;
+        let _ = actions.send(Action::Text(std::mem::take(&mut self.pasted)));
     }
 
     fn apply(&mut self, input: Input, actions: &Handle) -> bool {
@@ -998,6 +1037,8 @@ impl App {
             (Overlay::Menu(_), Some(Hit::Popup)) => {}
             (Overlay::Confirm { id, .. }, Some(Hit::ConfirmYes)) => self.apply_overlay(Overlay::None, Some(run(id)), actions),
             (Overlay::Confirm { .. }, Some(Hit::Popup)) => {}
+            (Overlay::Paste { .. }, Some(Hit::ConfirmYes)) => self.paste_send(actions),
+            (Overlay::Paste { .. }, Some(Hit::Popup)) => {}
             (Overlay::Apps { tab, .. }, Some(Hit::AppTab(t))) if t != tab => {
                 self.apply_overlay(Overlay::Apps { tab: t, sel: 0 }, None, actions);
             }
@@ -1063,6 +1104,7 @@ impl App {
                 Overlay::Help(_)
                 | Overlay::Menu(_)
                 | Overlay::Confirm { .. }
+                | Overlay::Paste { .. }
                 | Overlay::Apps { .. }
                 | Overlay::Prompt(_)
                 | Overlay::Search(_)

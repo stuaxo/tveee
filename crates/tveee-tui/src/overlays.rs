@@ -27,6 +27,11 @@ pub enum Overlay {
         id: &'static str,
         yes: bool,
     },
+    /// "Type this on the TV?" for pasted text (`App::pasted`); `yes` is the
+    /// highlighted answer.
+    Paste {
+        yes: bool,
+    },
     /// Listing action `id`'s rows (`Run::List`): list `mode` of its
     /// modes, row `sel` (of those the filter keeps) highlighted.
     Listing {
@@ -250,6 +255,8 @@ pub fn overlay_key(overlay: Overlay, code: KeyCode, items: &[ActionDescriptor]) 
         },
         // handled where it's typed (the PIN is `App::prompt`)
         Overlay::Pin => (Overlay::Pin, None),
+        // handled by App::paste_key
+        Overlay::Paste { yes } => (Overlay::Paste { yes }, None),
         Overlay::Ambilight { row, col } => (Overlay::Ambilight { row, col }, None),
         Overlay::AmbiColour { row, col } => (Overlay::AmbiColour { row, col }, None),
     }
@@ -637,6 +644,7 @@ impl App {
             Overlay::AmbiColour { row, col } => self.draw_ambi_colour(f, row, col),
             Overlay::Pin => self.draw_pin(f),
             Overlay::Confirm { id, yes } => self.draw_confirm(f, id, yes),
+            Overlay::Paste { yes } => self.draw_paste(f, yes),
         }
     }
 
@@ -979,6 +987,26 @@ impl App {
         buf.spot(answers, 7, 5, Hit::ConfirmYes);
         buf.push(Line::from("y = yes   ←/→ choose   ⏎ confirm   any other key cancels").fg(Color::DarkGray));
         let (_, hits) = buf.popup(f, &format!(" {} ", it.title), "", Color::Red);
+        self.hits.extend(hits);
+    }
+
+    /// "Type this on the TV?": the pasted text (as much as fits), and the answers.
+    pub(super) fn draw_paste(&mut self, f: &mut Frame, yes: bool) {
+        let mut buf = LineBuf::default();
+        let n = self.pasted.chars().count();
+        buf.push(Line::from(format!("Type {n} character{} on the TV?", if n == 1 { "" } else { "s" })));
+        let shown: String = self.pasted.chars().take(60).collect();
+        buf.push(Line::from(format!("\"{shown}{}\"", if n > 60 { "..." } else { "" })).fg(Color::Cyan));
+        buf.push(Line::default());
+        let pick = |label: &'static str, on: bool| {
+            let st = if on { Style::new().fg(Color::Black).bg(Color::Green).bold() } else { Style::new().reversed() };
+            Span::styled(format!(" {label} "), st)
+        };
+        let answers = buf.push(Line::from(vec![pick("No", !yes), Span::raw("   "), pick("Yes", yes)]));
+        buf.spot(answers, 0, 4, Hit::ConfirmNo);
+        buf.spot(answers, 7, 5, Hit::ConfirmYes);
+        buf.push(Line::from("y/⏎ = type it   ←/→ choose   any other key cancels   (options: ask before pasting)").fg(Color::DarkGray));
+        let (_, hits) = buf.popup(f, " paste ", "", Color::Green);
         self.hits.extend(hits);
     }
 

@@ -327,6 +327,8 @@ crates beyond std.
   It is modal: the pad, typing and `tab` stay in it, and anything else you
   do (`^p`, clicking a memory figure, a bar, a button on the card) leaves it
   for player mode.
+  Pasting (your terminal's paste) types the text on the TV in either mode,
+  after asking; "ask before pasting" in the options (`,`) turns that off.
 - **Lists** move the same way everywhere: ↑↓, PgUp/PgDn, Home/End.
   - `:` or `ctrl+p`: every command, found by typing; it opens over whatever
     is open and closes back to it.

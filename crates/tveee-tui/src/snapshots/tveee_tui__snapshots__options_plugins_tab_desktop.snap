@@ -10,7 +10,6 @@ expression: s
 │audio    AAC-LC  AAC                                                   │memory   1032/1342 MB used, 310 MB free      ││
 │do        t  list   /  search                                          │1342 MB                                      ││
 │                                                                       │                                             ││
-│volume   ━━━━━━━━━━━━━━━━┃─────────────────────── 24/60                │last 0s                                      ││
 ┌ options ─────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ Options   Plugins                                                                                                    │
 │                                                                                                                      │
@@ -23,6 +22,7 @@ expression: s
 │ [x] apps                                      launching and managing Android apps                                    │
 │ [x] media                                     playback keys, volume and mute                                         │
 │ [x] power                                     sleep, wake, reboot, shutdown                                          │
+│                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
 │space toggles  a: auto (found on the TV)  tab: options                                                                │
