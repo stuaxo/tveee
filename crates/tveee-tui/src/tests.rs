@@ -653,9 +653,15 @@ fn the_main_layout_without_drawing() {
     // a shorter column: what doesn't fit is left out, from the bottom
     let short = main_layout(Rect::new(1, 1, 118, 33), false, 1, &all);
     assert!(short.dpad.is_some() && short.preview.is_some() && short.system.is_none(), "{short:?}");
-    // narrow: no D-pad; below the card, from the bottom: preview, Ambilight, system
+    // narrow: below the card, from the bottom: D-pad, preview, Ambilight, system
+    let l = main_layout(Rect::new(1, 1, 58, 60), false, 1, &all);
+    assert!(!l.wide);
+    let (d, p, a, s) = (l.dpad.unwrap(), l.preview.unwrap(), l.ambilight.unwrap(), l.system.unwrap());
+    assert!(s.y < a.y && a.y < p.y && p.y < d.y && l.body.bottom() <= s.y, "{l:?}");
+    // a short screen keeps the D-pad, as many rows as fit, before the rest
+    let l = main_layout(Rect::new(1, 1, 78, 22), false, 1, &all);
+    assert!(l.dpad.is_some_and(|d| d.height == 9 && d.bottom() <= l.footer.y) && l.body.height >= 4, "{l:?}");
     let l = main_layout(Rect::new(1, 1, 58, 40), false, 1, &all);
-    assert!(!l.wide && l.dpad.is_none());
     let (p, a, s) = (l.preview.unwrap(), l.ambilight.unwrap(), l.system.unwrap());
     assert!(s.y < a.y && a.y < p.y && l.body.bottom() <= s.y, "{l:?}");
     assert!(l.body.height >= 4);

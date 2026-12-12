@@ -317,7 +317,16 @@ crates beyond std.
 - **Wide terminals** (100 columns and more) put the panels in a column on the
   right: the system panel (shown by default; `i`), the Ambilight (`l`;
   changed right in it with `L` or a click, a light's colour from a picker), the
-  preview (`v`), and in remote mode (`tab`) a D-pad to click.
+  preview (`v`), and in remote mode (`tab`) the whole remote to click.
+- **Remote mode** can't be missed: the frame goes thick and magenta, the
+  status line says every key goes to the TV, and the pad shows each button with
+  the key for it. Buttons a keyboard has no key for are on Alt: `alt+m` menu,
+  `alt+i` info, `alt+g` guide, `alt+s` subtitles, `alt+t` teletext, `alt+p`
+  play/pause, `alt+x` stop, `alt+↑↓` channel, `alt+←→` rewind and fast
+  forward, `alt+-` `alt+=` volume, `alt+n` mute, and `F5`-`F8` the colours.
+  It is modal: the pad, typing and `tab` stay in it, and anything else you
+  do (`^p`, clicking a memory figure, a bar, a button on the card) leaves it
+  for player mode.
 - **Lists** move the same way everywhere: ↑↓, PgUp/PgDn, Home/End.
   - `:` or `ctrl+p`: every command, found by typing; it opens over whatever
     is open and closes back to it.

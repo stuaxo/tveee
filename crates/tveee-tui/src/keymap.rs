@@ -95,7 +95,8 @@ pub fn input_for(code: KeyCode, mods: KeyModifiers, mode: Mode) -> Input {
 /// A key in remote mode: arrows are the d-pad, Enter is OK, Esc is back,
 /// and what you type is typed into the TV.
 pub(super) fn remote_input(code: KeyCode, mods: KeyModifiers) -> Input {
-    if let Some(k) = super::keys::REMOTE.iter().find(|k| k.code == code) {
+    let alt = mods.contains(KeyModifiers::ALT);
+    if let Some(k) = super::keys::REMOTE.iter().find(|k| k.code == code && k.mods.contains(KeyModifiers::ALT) == alt) {
         return Input::Do(Action::Key(k.key));
     }
     match code {

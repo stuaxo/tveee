@@ -10,7 +10,7 @@ use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
 use ratatui::{DefaultTerminal, Frame};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
@@ -629,7 +629,24 @@ impl App {
         self.st.snap.as_ref()?.activity.as_ref()?.url.clone()
     }
 
+    /// Remote mode is modal: it's keys to the TV, and what's on the pad. Doing
+    /// anything else (opening the commands, clicking the memory, the bars, a
+    /// chip) is leaving it, as clicking away from a dialog is.
+    fn leave_remote(&mut self) {
+        if self.mode == Mode::Remote {
+            self.mode = Mode::Player;
+            self.note = "left remote mode (tab goes back)".into();
+        }
+    }
+
     fn apply(&mut self, input: Input, actions: &Handle) -> bool {
+        // (the pad's keys, typing and the keys the TV takes stay in it)
+        if !matches!(
+            input,
+            Input::Do(Action::Key(_) | Action::Text(_) | Action::PlayPause | Action::Volume(_)) | Input::ToggleMode | Input::Quit | Input::Nothing
+        ) {
+            self.leave_remote();
+        }
         // playback asked to change: the bar stays where it is until a read
         // says what happened
         if let Input::Do(a) = &input
@@ -961,6 +978,11 @@ impl App {
     /// A left click at (x, y). Returns true to quit.
     fn click(&mut self, x: u16, y: u16, actions: &Handle) -> bool {
         let hit = self.hit_at(x, y);
+        // a click on the main screen's own things (not the pad, which is
+        // inputs to the TV; those go through apply) leaves remote mode
+        if self.overlay == Overlay::None && hit.as_ref().is_some_and(|h| !matches!(h, Hit::Input(_) | Hit::Logging)) {
+            self.leave_remote();
+        }
         match (self.overlay, hit) {
             // the top bar's logging toggle, whatever's open (unless over it)
             (_, Some(Hit::Logging)) => self.toggle_logging(),

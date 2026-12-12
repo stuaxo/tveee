@@ -45,7 +45,8 @@ impl App {
     /// The preview panel: the picture, or what it's waiting for.
     pub(super) fn draw_preview(&mut self, f: &mut Frame, area: ratatui::layout::Rect) {
         let source = if self.preview.source.is_empty() { String::new() } else { format!(" ({})", self.preview.source) };
-        let block = Block::bordered().title(format!(" preview{source} - v hides ")).border_style(Style::new().fg(Color::DarkGray));
+        let hides = if self.mode == Mode::Remote { "" } else { " - v hides" };
+        let block = Block::bordered().title(format!(" preview{source}{hides} ")).border_style(Style::new().fg(Color::DarkGray));
         let inner = block.inner(area);
         f.render_widget(block, area);
         // remote mode (no now-playing card): what's playing's tracks under it

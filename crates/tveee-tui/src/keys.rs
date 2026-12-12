@@ -93,10 +93,17 @@ pub struct RemoteKey {
     pub label: &'static str,
     pub key: u32,
     pub what: &'static str,
+    /// Held with it: Alt for the keys a keyboard has no key for.
+    pub mods: KeyModifiers,
 }
 
 const fn rk(code: KeyCode, label: &'static str, key: u32, what: &'static str) -> RemoteKey {
-    RemoteKey { code, label, key, what }
+    RemoteKey { code, label, key, what, mods: KeyModifiers::NONE }
+}
+
+/// A remote key on Alt+`code`: the buttons a keyboard hasn't got.
+const fn ra(code: KeyCode, label: &'static str, key: u32, what: &'static str) -> RemoteKey {
+    RemoteKey { code, label, key, what, mods: KeyModifiers::ALT }
 }
 
 /// Remote mode: the keyboard is the TV's (besides tab, ^C and ^P). What
@@ -118,7 +125,38 @@ pub const REMOTE: &[RemoteKey] = &[
     rk(KeyCode::F(6), "F6", KEY_GREEN, "green"),
     rk(KeyCode::F(7), "F7", KEY_YELLOW, "yellow"),
     rk(KeyCode::F(8), "F8", KEY_BLUE, "blue"),
+    // the rest of the remote's buttons: Alt and a letter that says which
+    ra(KeyCode::Char('m'), "alt+m", KEY_MENU, "menu (options)"),
+    ra(KeyCode::Char('i'), "alt+i", KEY_INFO, "info"),
+    ra(KeyCode::Char('g'), "alt+g", KEY_GUIDE, "the TV's guide button"),
+    ra(KeyCode::Char('s'), "alt+s", KEY_SUBTITLES, "subtitles"),
+    ra(KeyCode::Char('t'), "alt+t", KEY_TELETEXT, "teletext"),
+    ra(KeyCode::Up, "alt+↑", KEY_CHANNEL_UP, "channel up"),
+    ra(KeyCode::Down, "alt+↓", KEY_CHANNEL_DOWN, "channel down"),
+    ra(KeyCode::Left, "alt+←", KEY_REWIND, "rewind"),
+    ra(KeyCode::Right, "alt+→", KEY_FAST_FORWARD, "fast forward"),
+    ra(KeyCode::Char('p'), "alt+p", KEY_PLAY_PAUSE, "play / pause"),
+    ra(KeyCode::Char('x'), "alt+x", KEY_STOP, "stop"),
+    ra(KeyCode::Char('n'), "alt+n", KEY_MUTE, "mute (a toggle)"),
+    ra(KeyCode::Char('-'), "alt+-", KEY_VOLUME_DOWN, "volume down"),
+    ra(KeyCode::Char('='), "alt+=", KEY_VOLUME_UP, "volume up"),
 ];
+
+/// Android's keycodes for the remote's buttons.
+pub const KEY_MENU: u32 = 82;
+pub const KEY_INFO: u32 = 165;
+pub const KEY_GUIDE: u32 = 172;
+pub const KEY_SUBTITLES: u32 = 175;
+pub const KEY_TELETEXT: u32 = 233;
+pub const KEY_CHANNEL_UP: u32 = 166;
+pub const KEY_CHANNEL_DOWN: u32 = 167;
+pub const KEY_REWIND: u32 = 89;
+pub const KEY_FAST_FORWARD: u32 = 90;
+pub const KEY_PLAY_PAUSE: u32 = 85;
+pub const KEY_STOP: u32 = 86;
+pub const KEY_MUTE: u32 = 164;
+pub const KEY_VOLUME_DOWN: u32 = 25;
+pub const KEY_VOLUME_UP: u32 = 24;
 
 /// The remote's colour buttons (Android's PROG_RED to PROG_BLUE).
 pub const KEY_RED: u32 = 183;
@@ -430,9 +468,11 @@ mod tests {
         for c in [KeyCode::Tab, KeyCode::Char('0'), KeyCode::Char('9')] {
             assert!(!seen.contains(&c), "player mode: {c:?} is taken already");
         }
+        // (the views are on Alt+1-3: not for the TV)
+        assert!(!REMOTE.iter().any(|k| k.mods == KeyModifiers::ALT && matches!(k.code, KeyCode::Char('1'..='3'))));
         let mut seen = std::collections::HashSet::new();
         for k in REMOTE {
-            assert!(seen.insert(k.code), "remote mode: {:?} is bound twice", k.code);
+            assert!(seen.insert((k.code, k.mods.bits())), "remote mode: {:?} {:?} is bound twice", k.mods, k.code);
         }
         // as shown, within each screen
         for (screen, keys) in std::iter::once((EVERYWHERE.name, EVERYWHERE.keys)).chain(SCREENS.iter().map(|s| (s.name, s.keys))) {
@@ -454,7 +494,7 @@ mod tests {
             }
         }
         for k in REMOTE {
-            assert_eq!(remote_input(k.code, KeyModifiers::NONE), Input::Do(Action::Key(k.key)), "{:?}", k.code);
+            assert_eq!(remote_input(k.code, k.mods), Input::Do(Action::Key(k.key)), "{:?}", k.code);
         }
         // the digits jump
         assert_eq!(input_for(KeyCode::Char('5'), KeyModifiers::NONE, Mode::Player), Input::Do(Action::Jump(0.5)));

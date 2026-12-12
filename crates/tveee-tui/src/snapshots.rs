@@ -2154,3 +2154,84 @@ fn a_links_menu() {
     assert_eq!(a.list.filter, "hack ");
     assert!(!matches!(a.overlay, Overlay::LinkMenu { .. }));
 }
+
+/// Remote mode shows all over, so keys aren't sent by accident: a thick
+/// magenta frame, a banner on the status line, and the pad of every button
+/// with the keys that press them.
+#[test]
+fn remote_mode_is_unmistakable() {
+    let mut a = app(kodi_paused());
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(DESKTOP.0, DESKTOP.1)).unwrap();
+    term.draw(|f| a.draw(f)).unwrap();
+    let corner = term.backend().buffer()[(0, 0)].clone();
+    assert_eq!((corner.symbol(), corner.fg), ("┌", Color::DarkGray));
+    a.mode = Mode::Remote;
+    let s = screen(&mut a, DESKTOP);
+    term.draw(|f| a.draw(f)).unwrap();
+    let corner = term.backend().buffer()[(0, 0)].clone();
+    assert_eq!((corner.symbol(), corner.fg), ("┏", Color::Magenta));
+    for want in ["REMOTE: keys go to the TV", "REMOTE MODE: every key you press goes to the TV", "menu", "guide", "alt+ m menu", "p play x stop"] {
+        assert!(s.contains(want), "no '{want}':\n{s}");
+    }
+    // the status line is the banner, in colour, from edge to edge
+    let y = DESKTOP.1 - 2;
+    assert_eq!(term.backend().buffer()[(2, y)].bg, Color::Magenta);
+    // shortcuts that are the TV's now aren't shown as shortcuts: no [F]ree, [:]
+    // or "g guide", but the words stay (to click); player mode has them
+    for gone in ["[F]ree", "[:]", " g  guide", "hides", "i hides"] {
+        assert!(!s.contains(gone), "'{gone}' shown in remote mode:\n{s}");
+    }
+    assert!(s.contains("commands") && s.contains("system"), "{s}");
+    a.mode = Mode::Player;
+    let p = screen(&mut a, DESKTOP);
+    for shown in ["[F]ree", "[:] commands", "i hides, I pauses"] {
+        assert!(p.contains(shown), "'{shown}' missing in player mode:\n{p}");
+    }
+    a.mode = Mode::Remote;
+    let _ = screen(&mut a, DESKTOP);
+    // remote mode is modal: the pad's keys stay in it, anything else leaves it
+    let h = Handle::new(std::sync::mpsc::channel().0, Arc::new(Mutex::new(Arc::new(TvState::seeded(None)))));
+    a.apply(Input::Do(Action::Key(19)), &h);
+    a.apply(Input::Do(Action::Volume(1)), &h);
+    assert_eq!(a.mode, Mode::Remote);
+    let _ = screen(&mut a, DESKTOP);
+    let spot = |a: &App, want: &dyn Fn(&Hit) -> bool| a.hits.iter().find(|(_, hit)| want(hit)).map(|(r, _)| (r.x, r.y));
+    let (x, y) = spot(&a, &|hit| *hit == Hit::Input(Input::OpenPalette)).expect("the commands");
+    a.click(x, y, &h);
+    assert_eq!((a.mode, a.overlay), (Mode::Player, Overlay::Palette(0)), "clicking commands leaves it");
+    a.mode = Mode::Remote;
+    a.overlay = Overlay::None;
+    let _ = screen(&mut a, DESKTOP);
+    if let Some((x, y)) = spot(&a, &|hit| matches!(hit, Hit::Progress { .. } | Hit::Chip(_))) {
+        a.click(x, y, &h);
+        assert_eq!(a.mode, Mode::Player, "clicking the bar or a chip leaves it");
+    }
+    a.mode = Mode::Remote;
+    a.overlay = Overlay::None;
+    let _ = screen(&mut a, DESKTOP);
+    // each extra button sends its key, as its row says
+    let at = |key: u32| a.hits.iter().any(|(_, h)| *h == Hit::Input(Input::Do(Action::Key(key))));
+    for key in [82, 165, 172, 175, 233, 166, 167, 89, 90, 86, 164] {
+        assert!(at(key), "no button for key {key}");
+    }
+    // and the keyboard does the same
+    assert_eq!(super::keymap::remote_input(KeyCode::Char('m'), KeyModifiers::ALT), Input::Do(Action::Key(82)));
+    assert_eq!(super::keymap::remote_input(KeyCode::Char('m'), KeyModifiers::NONE), Input::Do(Action::Text("m".into())));
+    assert_eq!(super::keymap::remote_input(KeyCode::Up, KeyModifiers::ALT), Input::Do(Action::Key(166)));
+    assert_eq!(super::keymap::remote_input(KeyCode::Up, KeyModifiers::NONE), Input::Do(Action::Key(19)));
+}
+
+/// Remote mode in an 80-column terminal: the remote is below what's
+/// playing, in view, and its buttons answer clicks.
+#[test]
+fn remote_pad_in_80_columns() {
+    for (name, size) in [("24_rows", (80, 24)), ("30_rows", (80, 30))] {
+        let mut a = app(kodi_busy());
+        a.mode = Mode::Remote;
+        let s = screen(&mut a, size);
+        insta::assert_snapshot!(name, s);
+        let at = |key: u32| a.hits.iter().find(|(_, h)| *h == Hit::Input(Input::Do(Action::Key(key)))).map(|(r, _)| *r);
+        let (up, ok) = (at(19).expect("up"), at(23).expect("ok"));
+        assert!(up.bottom() <= size.1 && ok.bottom() <= size.1 && ok.right() <= size.0, "{s}");
+    }
+}

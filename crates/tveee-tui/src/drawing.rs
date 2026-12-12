@@ -16,7 +16,7 @@ pub fn is_wide(area: Rect) -> bool {
 /// What the main screen shows besides what's playing, each how tall it
 /// wants to be (the Ambilight's depends on its width).
 pub struct Wants<'a> {
-    /// The remote's D-pad (remote mode; wide screens only).
+    /// The remote's D-pad (remote mode).
     pub dpad: bool,
     pub preview: bool,
     pub ambilight: Option<&'a dyn Fn(u16) -> u16>,
@@ -48,8 +48,8 @@ pub struct MainLayout {
 /// (no gap above the keys), `footer_rows` of keys, and the panels `wants`
 /// asks for. Wide: a column on the right, top to bottom D-pad, preview,
 /// Ambilight, system, each as tall as it wants while there's room. Narrow:
-/// below the card, from the bottom up preview, Ambilight, system, each
-/// leaving the card at least 4 rows (no D-pad: the keys are the remote).
+/// below the card, from the bottom up D-pad, preview, Ambilight, system,
+/// each leaving the card at least 4 rows (a short D-pad shows its top rows).
 pub fn main_layout(area: Rect, small: bool, footer_rows: u16, wants: &Wants) -> MainLayout {
     let [spine, body, _, footer, status] = Layout::vertical([
         Constraint::Length(1),
@@ -96,6 +96,12 @@ pub fn main_layout(area: Rect, small: bool, footer_rows: u16, wants: &Wants) -> 
             (panel, top)
         };
         let mut rest = body;
+        // the remote, where the keys are (as many of its rows as fit)
+        if wants.dpad && rest.height >= 4 + 4 {
+            let (panel, top) = below(rest, DPAD_ROWS);
+            out.dpad = Some(panel);
+            rest = top;
+        }
         if wants.preview {
             let (panel, top) = below(rest, (rest.height / 2).clamp(6, 14));
             out.preview = Some(panel);
@@ -312,10 +318,14 @@ pub(super) fn buttons(mode: Mode, exact: bool, ambilight: bool) -> Vec<Button> {
                 button("tab", "player mode", ToggleMode),
                 button("^p", "cmds", Input::OpenPalette),
                 button("^c", "quit", Quit),
+                button("alt+m", "menu", Do(Key(82))),
+                button("alt+i", "info", Do(Key(165))),
+                button("alt+g", "guide", Do(Key(172))),
+                button("F5-8", "colours", Do(Key(183))),
                 button("", "play/pause", Do(PlayPause)),
                 button("", "vol+", Do(Volume(1))),
                 button("", "vol-", Do(Volume(-1))),
-                button("", "info", Input::ToggleInfo),
+                button("", "tveee info", Input::ToggleInfo),
                 button("", "ambilight", Input::ToggleAmbilight),
                 button("", "preview", Input::TogglePreview),
                 button("", "apps", Input::OpenApps),
@@ -381,7 +391,7 @@ const DROP_FIRST: &[&str] = &[
 pub(super) fn one_row(mut bs: Vec<Button>, width: u16) -> Vec<Button> {
     let fits = |bs: &[Button]| flow(bs, width).iter().all(|(r, _)| *r == 0);
     // player mode's own order of going: the panels, then the rest
-    let player_first = ["preview", "options", "info", "ambilight", "more", "back", "home", "search", "apps", "guide", "mute"];
+    let player_first = ["colours", "menu", "preview", "options", "info", "ambilight", "more", "back", "home", "search", "apps", "guide", "mute"];
     let order: Vec<&str> = player_first.iter().chain(DROP_FIRST).copied().collect();
     for label in order {
         if fits(&bs) {
@@ -398,6 +408,10 @@ pub(super) fn one_row(mut bs: Vec<Button>, width: u16) -> Vec<Button> {
 
 /// A button on the now-playing card: " key " and " what".
 fn chip_width(key: &str, text: &str) -> u16 {
+    // (no key, where keys go to the TV: just the words, as a button)
+    if key.is_empty() {
+        return u16::try_from(text.chars().count() + 2).unwrap_or(u16::MAX);
+    }
     u16::try_from(key.chars().count() + 2 + text.chars().count() + 1).unwrap_or(u16::MAX)
 }
 
@@ -429,8 +443,9 @@ pub(super) fn predict(mut p: tveee_core::devtools::Progress, secs: f64) -> tveee
 /// own on the right.
 pub(super) const SIDE_FROM: u16 = 100;
 
-/// The D-pad's height: three rows of keys and a border.
-const DPAD_ROWS: u16 = 6;
+/// The remote pad's height: five rows of keys, two of what the keyboard
+/// does for them, and a border.
+const DPAD_ROWS: u16 = 9;
 
 /// A small pane (an editor split, a corner of the screen): one row of keys.
 pub(super) fn compact(area: ratatui::layout::Rect) -> bool {
@@ -465,11 +480,22 @@ fn mnemonic(key: &str) -> Span<'static> {
     Span::styled(format!("[{key}]"), Style::new().fg(Color::Yellow).bold())
 }
 
+/// A label with its key in it: `[F]ree`. Where the keys aren't live (remote
+/// mode sends them to the TV) it's the plain words, dim: still a click.
+/// `word` is what the label reads as without the key (`Free`).
+fn keyed(keys: bool, key: &str, before: &str, after: &str, word: &str) -> Vec<Span<'static>> {
+    if keys {
+        vec![Span::raw(before.to_string()), mnemonic(key), Span::raw(after.to_string())]
+    } else {
+        vec![Span::styled(word.to_string(), Style::new().fg(Color::DarkGray))]
+    }
+}
+
 /// The TV's health and the quick keys, always at the top: load (and
 /// whether it's rising), memory free (red when low) with [F]ree, the
 /// panel (Ambilight) if there is one, and [:] commands. Each part is a
 /// (text, what clicking it does).
-pub(super) fn spine(system: Option<&tveee_core::builtin::info::System>, panel: Option<&str>) -> Vec<(Vec<Span<'static>>, Option<Input>)> {
+pub(super) fn spine(system: Option<&tveee_core::builtin::info::System>, panel: Option<&str>, keys: bool) -> Vec<(Vec<Span<'static>>, Option<Input>)> {
     let dim = Style::new().fg(Color::DarkGray);
     let mut parts = Vec::new();
     if let Some((one, five, _)) = system.and_then(|s| s.load) {
@@ -488,14 +514,16 @@ pub(super) fn spine(system: Option<&tveee_core::builtin::info::System>, panel: O
             // under 150 MB the TV starts closing apps itself
             let low = m.available < 150 * 1024;
             let amount = Span::styled(tveee_core::builtin::info::size(m.available), if low { Style::new().fg(Color::Red).bold() } else { Style::new() });
-            parts.push((vec![amount, Span::raw(" "), mnemonic("F"), Span::raw("ree")], Some(free)));
+            let mut spans = vec![amount, Span::raw(" ")];
+            spans.extend(keyed(keys, "F", "", "ree", "Free"));
+            parts.push((spans, Some(free)));
         }
-        None => parts.push((vec![mnemonic("F"), Span::raw("ree memory")], Some(free))),
+        None => parts.push((keyed(keys, "F", "", "ree memory", "Free memory"), Some(free))),
     }
     if let Some(title) = panel {
-        parts.push((vec![mnemonic("l"), Span::raw(format!(" {title}"))], Some(Input::ToggleAmbilight)));
+        parts.push((keyed(keys, "l", "", &format!(" {title}"), title), Some(Input::ToggleAmbilight)));
     }
-    parts.push((vec![mnemonic(":"), Span::raw(" commands")], Some(Input::OpenPalette)));
+    parts.push((keyed(keys, ":", "", " commands", "commands"), Some(Input::OpenPalette)));
     parts
 }
 
@@ -748,26 +776,27 @@ impl App {
         if let Some(m) = &meter {
             outer = outer.title(m.clone());
         }
+        // remote mode shows all over: a thick magenta frame, and its tag says
+        // what the keys do (short where the room is)
+        let tag = match self.mode {
+            Mode::Player => " player ".to_string(),
+            Mode::Remote if f.area().width >= 90 => " REMOTE: keys go to the TV, tab: player ".to_string(),
+            Mode::Remote => " REMOTE ".to_string(),
+        };
+        let remote = self.mode == Mode::Remote;
         let outer = outer
-            .title(
-                Line::from(match self.mode {
-                    Mode::Player => " player ",
-                    Mode::Remote => " remote ",
-                })
-                .right_aligned()
-                .style(Style::new().fg(Color::Black).bg(match self.mode {
-                    Mode::Player => Color::Cyan,
-                    Mode::Remote => Color::Magenta,
-                })),
-            )
-            .border_style(Style::new().fg(Color::DarkGray));
+            .title(Line::from(tag.clone()).right_aligned().style(
+                Style::new().fg(Color::Black).bg(if remote { Color::Magenta } else { Color::Cyan }).add_modifier(if remote {
+                    Modifier::BOLD
+                } else {
+                    Modifier::empty()
+                }),
+            ))
+            .border_type(if remote { BorderType::Thick } else { BorderType::Plain })
+            .border_style(if remote { Style::new().fg(Color::Magenta) } else { Style::new().fg(Color::DarkGray) });
         let area = outer.inner(f.area());
         f.render_widget(outer, f.area());
         // the mode's tag (top right): a click switches mode
-        let tag = match self.mode {
-            Mode::Player => " player ",
-            Mode::Remote => " remote ",
-        };
         let w = u16::try_from(tag.chars().count()).unwrap_or(0);
         let full = f.area();
         self.hits.push((ratatui::layout::Rect { x: full.right().saturating_sub(w + 1), y: full.y, width: w, height: 1 }, Hit::Input(Input::ToggleMode)));
@@ -835,6 +864,8 @@ impl App {
 
         let line = match &self.st.error {
             Some(e) => Line::from(format!("! {e}")).style(Style::new().fg(Color::Red)),
+            None if self.note.is_empty() && remote => Line::from(" REMOTE MODE: every key you press goes to the TV (tab: back to player mode) ")
+                .style(Style::new().fg(Color::Black).bg(Color::Magenta).bold()),
             None => Line::from(self.note.clone()).style(Style::new().add_modifier(Modifier::ITALIC)),
         };
         f.render_widget(Paragraph::new(line), status);
@@ -850,15 +881,25 @@ impl App {
         self.system.shown.unwrap_or(self.wide && read)
     }
 
-    /// The remote's keys to click (remote mode, wide screens): arrows and
-    /// OK, back, home, and play/pause and volume.
+    /// The remote's keys to click (remote mode, wide screens): the d-pad,
+    /// back, home and delete, play/pause and volume and channels, the
+    /// colour buttons, and the ones a keyboard has no key for, with what
+    /// types them.
     pub(super) fn draw_dpad(&mut self, f: &mut Frame, area: ratatui::layout::Rect) {
+        use super::keys::*;
         use Action::{Key, PlayPause, Volume};
-        let block = Block::bordered().title(" remote - click, or type ").border_style(Style::new().fg(Color::DarkGray));
+        let block = Block::bordered()
+            .border_type(BorderType::Thick)
+            .title(" REMOTE: every key you press goes to the TV ")
+            .title_style(Style::new().fg(Color::Black).bg(Color::Magenta).bold())
+            .border_style(Style::new().fg(Color::Magenta));
         let inner = block.inner(area);
         f.render_widget(block, area);
+        // the pad is 44 cells across: centred where there's more room
+        let left = inner.width.saturating_sub(44) / 2;
+        let inner = Rect { x: inner.x + left, width: inner.width - left, ..inner };
         // (row, column, label, what it does): columns of 7 cells
-        let keys: [(u16, u16, &str, Action); 11] = [
+        let keys: [(u16, u16, &str, Action); 22] = [
             (0, 1, "  ↑  ", Key(19)),
             (1, 0, "  ←  ", Key(21)),
             (1, 1, " ok  ", Key(KEY_OK)),
@@ -870,9 +911,19 @@ impl App {
             (0, 4, " ⏯   ", PlayPause),
             (1, 4, "vol+ ", Volume(1)),
             (2, 4, "vol- ", Volume(-1)),
+            (0, 5, " ch+ ", Key(KEY_CHANNEL_UP)),
+            (1, 5, " ch- ", Key(KEY_CHANNEL_DOWN)),
+            (2, 5, "mute ", Key(KEY_MUTE)),
+            (3, 4, "text ", Key(KEY_TELETEXT)),
+            (3, 5, "subs ", Key(KEY_SUBTITLES)),
+            (4, 0, "menu ", Key(KEY_MENU)),
+            (4, 1, "info ", Key(KEY_INFO)),
+            (4, 2, "guide", Key(KEY_GUIDE)),
+            (4, 3, "  rw ", Key(KEY_REWIND)),
+            (4, 4, "  ff ", Key(KEY_FAST_FORWARD)),
+            (4, 5, "stop ", Key(KEY_STOP)),
         ];
         // the colour buttons (teletext), each its colour, its key on it
-        use super::keys::{KEY_BLUE, KEY_GREEN, KEY_RED, KEY_YELLOW};
         let colours = [
             (0, "  F5 ", Color::Red, KEY_RED),
             (1, "  F6 ", Color::Green, KEY_GREEN),
@@ -892,6 +943,10 @@ impl App {
             f.render_widget(Paragraph::new(Span::styled(label, Style::new().fg(fg).bg(bg))), r);
             self.hits.push((r, Hit::Input(Input::Do(act))));
         }
+        // what the keyboard does for the buttons it has no key for
+        let hint = Rect { x: inner.x + 1, y: inner.y + 5, width: inner.width.saturating_sub(2).min(43), height: 2 };
+        let text = "alt+ m menu i info g guide s subs t text\np play x stop n mute -/= vol ↑↓ch ←→rw/ff";
+        f.render_widget(Paragraph::new(text).style(Style::new().fg(Color::Magenta)), hint);
     }
 
     /// The top line ([`spine`]), each part clickable.
@@ -901,7 +956,7 @@ impl App {
         let panel = self.panel_id().map(|_| self.panel_title());
         let mut x = area.x;
         let sep = Span::styled(" │ ", Style::new().fg(Color::DarkGray));
-        for (i, (spans, hit)) in spine(system, panel).into_iter().enumerate() {
+        for (i, (spans, hit)) in spine(system, panel, self.mode != Mode::Remote).into_iter().enumerate() {
             if i > 0 {
                 f.render_widget(
                     Paragraph::new(Line::from(sep.clone())),
@@ -1012,6 +1067,10 @@ impl App {
                                 if i > 0 {
                                     spans.push(Span::raw("  "));
                                 }
+                                if key.is_empty() {
+                                    spans.push(Span::styled(format!(" {text} "), Style::new().fg(Color::Black).bg(Color::DarkGray)));
+                                    continue;
+                                }
                                 spans.push(Span::styled(format!(" {key} "), Style::new().fg(Color::Black).bg(Color::Gray)));
                                 spans.push(Span::styled(format!(" {text}"), Style::new().fg(Color::Gray)));
                             }
@@ -1021,7 +1080,8 @@ impl App {
                     None => lines.push((Line::from("nothing playing that tveee recognises").italic(), None)),
                 }
                 if s.standby {
-                    lines.push((Line::from("press w to wake the TV").fg(Color::Yellow), None));
+                    let how = if self.mode == Mode::Remote { "the TV is asleep: tab to player mode, then w wakes it" } else { "press w to wake the TV" };
+                    lines.push((Line::from(how).fg(Color::Yellow), None));
                 }
                 lines.push((Line::default(), None));
                 let vol_w = width.saturating_sub(9 + 8).clamp(10, 40);
@@ -1140,6 +1200,10 @@ impl App {
         if live || provider.is_some() {
             out.push(("/".to_string(), "search".to_string(), Hit::Input(Input::OpenSearch)));
         }
+        // remote mode sends the keys to the TV: these are clicks only
+        if self.mode == Mode::Remote {
+            out.iter_mut().for_each(|(key, ..)| key.clear());
+        }
         out
     }
 
@@ -1161,7 +1225,10 @@ impl App {
 
     pub(super) fn draw_panel(&mut self, f: &mut Frame, area: ratatui::layout::Rect) {
         let title = if self.system.frozen.is_some() {
-            Line::from(vec![Span::raw(" system - "), Span::styled("paused", Style::new().fg(Color::Black).bg(Color::Yellow)), Span::raw(", I resumes ")])
+            let resume = if self.mode == Mode::Remote { " " } else { ", I resumes " };
+            Line::from(vec![Span::raw(" system - "), Span::styled("paused", Style::new().fg(Color::Black).bg(Color::Yellow)), Span::raw(resume)])
+        } else if self.mode == Mode::Remote {
+            Line::from(" system ")
         } else {
             Line::from(" system - i hides, I pauses ")
         };
