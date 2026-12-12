@@ -157,7 +157,7 @@ pub fn parse_system(out: &str) -> System {
 }
 
 pub fn read_system(tv: &crate::tv::Tv) -> Result<System> {
-    // not a whole answer: no figures, as before (the panel says unknown)
+    // not a whole answer: no figures (the panel says unknown)
     Ok(tv.read_whole::<System>()?.unwrap_or_default())
 }
 

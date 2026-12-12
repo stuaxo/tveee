@@ -1,4 +1,4 @@
-//! Kodi's JSON-RPC methods as types (the plan's part 8): each says its
+//! Kodi's JSON-RPC methods as types: each says its
 //! name, its parameters (built as JSON, never by hand) and what its result
 //! means. [`Rpc`] makes one an [`Ask`]: a JSON-RPC 2.0 request with Kodi's
 //! login, sent the way everything asked of the TV is ([`ask`]).

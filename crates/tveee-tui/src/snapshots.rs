@@ -1370,7 +1370,7 @@ fn browsing_kodi_here() {
     a.st = h.state();
     a.list_sync(Change::List);
     assert_eq!(a.overlay, Overlay::List { sel: 1 }, "back on A Polished Solid");
-    // a file plays (ListGo), as before
+    // a file plays (ListGo)
     let _ = rx.try_iter().count();
 }
 

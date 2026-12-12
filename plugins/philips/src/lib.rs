@@ -67,7 +67,7 @@ pub fn paired(tv: &Tv) -> bool {
     tveee_core::pairing::load(PAIRING, &tv.ip).as_ref().and_then(credentials).is_some()
 }
 
-/// A JointSpace endpoint that needs pairing (part 8): its path, a JSON body
+/// A JointSpace endpoint that needs pairing: its path, a JSON body
 /// to POST (None: a GET), and what it's for ("the channel list", named in
 /// the "pairing required" error). Answers the HTTP status and body.
 pub struct Endpoint<'a> {

@@ -409,7 +409,7 @@ fn percent_decode(s: &str) -> String {
 pub fn seek_value(to: SeekTo) -> Value {
     match to {
         SeekTo::By(d) => serde_json::json!({ "seconds": d.round() as i64 }),
-        // to a thousandth of a percent, as before
+        // to a thousandth of a percent
         SeekTo::Fraction(f) => serde_json::json!({ "percentage": ((f * 100.0).clamp(0.0, 100.0) * 1000.0).round() / 1000.0 }),
         SeekTo::At(t) => serde_json::json!({ "time": time_json(t) }),
     }

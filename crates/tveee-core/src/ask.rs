@@ -1,5 +1,4 @@
-//! Typed requests: everything asked of the TV, and what its answers mean
-//! (the plan's part 8).
+//! Typed requests: everything asked of the TV, and what its answers mean.
 //!
 //! Each thing asked is a small type implementing [`Ask`]: it says what goes
 //! on the wire as data (a [`Request`]: a shell command, or an HTTP request)

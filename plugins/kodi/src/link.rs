@@ -1,6 +1,6 @@
 //! Kodi's links, as tveee passes them around (`Go::Link`'s text): one type,
 //! written one way ([`std::fmt::Display`]) and read one way ([`Link::parse`]),
-//! instead of strings built and split in a dozen places (the plan's part 8).
+//! instead of strings built and split in a dozen places.
 //!
 //! | Link | Written |
 //! |---|---|
