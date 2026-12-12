@@ -29,6 +29,7 @@ pub const SHOW_SIGNAL: &str = "show-connection-strength";
 pub const SKIP_PLAYBACK_SEARCH: &str = "skip-playback-search";
 pub const PREFETCH_YOUTUBE: &str = "prefetch-youtube-links";
 pub const IPLAYER_PROFILE: &str = "iplayer-open-current-profile";
+pub const CONFIRM_PASTE: &str = "confirm-paste";
 
 pub const OPTIONS: &[Opt] = &[
     Opt { name: SCROLL_ANIMATION, label: "scroll animations", help: "Slide the guide through time, rather than jump", default: true, choices: None },
@@ -65,6 +66,13 @@ pub const OPTIONS: &[Opt] = &[
         help: "Show the profiles to choose from, or press OK on the highlighted one as iPlayer starts (while the ui runs)",
         default: false,
         choices: Some(["show profiles", "open current profile"]),
+    },
+    Opt {
+        name: CONFIRM_PASTE,
+        label: "ask before pasting",
+        help: "Ask before text pasted into the ui is typed on the TV (in either mode)",
+        default: true,
+        choices: None,
     },
 ];
 

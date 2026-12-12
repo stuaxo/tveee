@@ -2235,3 +2235,41 @@ fn remote_pad_in_80_columns() {
         assert!(up.bottom() <= size.1 && ok.bottom() <= size.1 && ok.right() <= size.0, "{s}");
     }
 }
+
+/// Pasting types on the TV in either mode, asking first unless the option
+/// is off; what the TV can't type is left out.
+#[test]
+fn pasted_text_is_typed_on_the_tv_after_asking() {
+    let st = kodi_paused();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let h = Handle::new(tx, Arc::new(Mutex::new(Arc::new(st.clone()))));
+    let mut a = app(st);
+    for mode in [Mode::Player, Mode::Remote] {
+        a.mode = mode;
+        a.paste_to_tv("hello there é", &h);
+        assert_eq!(a.overlay, Overlay::Paste { yes: true }, "{mode:?}: asks first");
+        assert_eq!(rx.try_iter().count(), 0, "nothing sent yet");
+        let text = screen(&mut a, DESKTOP);
+        assert!(text.contains("Type 12 characters on the TV?") && text.contains("hello there"), "{mode:?}: {text}");
+        // no: nothing sent
+        a.paste_key(true, KeyCode::Esc, &h);
+        assert_eq!((a.overlay, rx.try_iter().count()), (Overlay::None, 0));
+        // yes (y, or ⏎ on Yes): typed
+        a.paste_to_tv("hello", &h);
+        a.paste_key(true, KeyCode::Enter, &h);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![Action::Text("hello".into())]);
+        // ⏎ on No cancels
+        a.paste_to_tv("hello", &h);
+        a.paste_key(true, KeyCode::Tab, &h);
+        a.paste_key(false, KeyCode::Enter, &h);
+        assert_eq!((a.overlay, rx.try_iter().count()), (Overlay::None, 0));
+    }
+    // only what the TV can't type: nothing to ask about
+    a.paste_to_tv("é", &h);
+    assert_eq!(a.overlay, Overlay::None);
+    // asking turned off: sent at once
+    a.set_opt(tveee_core::options::CONFIRM_PASTE, false).expect("set");
+    a.paste_to_tv("hi", &h);
+    assert_eq!((a.overlay, rx.try_iter().collect::<Vec<_>>()), (Overlay::None, vec![Action::Text("hi".into())]));
+    a.set_opt(tveee_core::options::CONFIRM_PASTE, true).expect("set");
+}
