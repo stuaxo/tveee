@@ -1,6 +1,6 @@
 [package]
 name = "tveee-plugin-youtube"
-version = "0.4.0"
+version = "0.5.0"
 description = "tveee plugin: the YouTube app (what's on, exact seeking, storyboards and previews, details)"
 edition.workspace = true
 rust-version.workspace = true
