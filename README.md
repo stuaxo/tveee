@@ -158,6 +158,7 @@ Type 'tveee <command> --help' (or 'tveee help <command>') for help on a command.
     logs         recent logcat, optionally filtered
     now          print the foreground window only
     nowplaying   what's on: app, title, progress bar and link (alias: np)
+    privacy      privacy audit: microphones, cameras, tracking and ad software
     status       power state, foreground app, mute and free RAM
     time         show the TV's clock and compare it with this PC
 
