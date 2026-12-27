@@ -29,6 +29,7 @@ pub fn all() -> Vec<Plugin> {
         Plugin::builtin("info", "querying the TV's state", info::actions),
         Plugin::builtin("input", "remote-control keys, text, inputs and channels", input::actions),
         Plugin::builtin("media", "playback keys, volume and mute", media::actions),
+        Plugin::builtin("privacy", "what could listen or watch: microphones, cameras, tracking", privacy::actions),
         Plugin::builtin("power", "sleep, wake, reboot, shutdown", power::actions),
         Plugin::builtin("tools", "housekeeping and the CLI itself", tools::actions),
         Plugin::detect("philips", "Philips TV features via the JointSpace API", philips::detect, philips::actions)

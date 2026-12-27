@@ -12,5 +12,6 @@ pub mod input;
 pub mod media;
 pub mod open;
 pub mod power;
+pub mod privacy;
 pub mod search;
 pub mod tools;

@@ -1,0 +1,24 @@
+# Package names `tveee privacy` looks for, installed and running. One per
+# line: <kind> <package name or prefix>  <what it is>. A match means "look at
+# this", not proof: names can be reused and this list is short. Add your own.
+#
+# kinds: telemetry (usage reporting), voice (listens or can), acr (works out
+# what you watch), adware (ads or a backdoor in the firmware)
+
+telemetry org.droidtv.candeebug           Philips "CANDEE": collects and uploads usage
+telemetry org.droidtv.usagelogger         Philips NetTV usage logging
+
+voice     com.google.android.katniss      Google Assistant / voice search (uses a microphone)
+voice     org.droidtv.virtualassistant    Philips bridge to the voice assistant
+voice     com.google.android.speech.pumpkin  on-device speech recogniser for the assistant
+
+acr       com.samba                       Samba TV: measures what is on screen
+acr       com.inscape                     Inscape (Vizio): measures what is on screen
+acr       com.vizio                       Vizio's apps, which include its viewing-data service
+acr       tv.alphonso                     Alphonso: matches audio to ads and programmes
+acr       com.alphonso                    Alphonso: matches audio to ads and programmes
+
+adware    com.adups                       Adups firmware updater: sent texts and call logs to a server in 2016
+adware    com.ragentek                    Ragentek firmware updater: the same kind of backdoor (2016)
+adware    com.ironsource.aura             Aura: installs and promotes apps from the firmware
+adware    com.digitalturbine              Digital Turbine: promotes apps from the firmware
