@@ -151,6 +151,7 @@ Type 'tveee <command> --help' (or 'tveee help <command>') for help on a command.
     watch        switch live TV to a channel, by number or name
 
 [info]
+    about        about the TV: model, Android, memory, screen, network
     details      more about what's on: channel, chapters, description
     goto         go to a place in an app, or a link from what's on
     list         the list the app in front shows, or choose item N from it

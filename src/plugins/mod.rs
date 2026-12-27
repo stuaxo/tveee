@@ -18,6 +18,7 @@ pub const NOT_BUILT: &[(&str, &str)] = &[
 /// Every plugin, built-in and vendor. Add new ones here.
 pub fn all() -> Vec<Plugin> {
     vec![
+        Plugin::builtin("about", "what the TV is and has", about::actions),
         Plugin::builtin("apps", "launching and managing Android apps", apps::actions),
         Plugin::builtin("debloat", "disabling unwanted system apps, reversibly", debloat::actions),
         Plugin::builtin("diagnose", "finding the TV and checking the setup", diagnose::actions),
