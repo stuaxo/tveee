@@ -46,7 +46,7 @@ fn uptime(secs: f64) -> String {
     }
 }
 
-/// The lines to show, from what [`ABOUT_CMD`] printed: each `(what, value)`,
+/// The lines to show, from what the TV printed: each `(what, value)`,
 /// those the TV didn't say left out.
 pub fn parse(out: &str) -> Vec<(&'static str, String)> {
     let v = |k| value(out, k);
