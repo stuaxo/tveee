@@ -1,6 +1,7 @@
 //! The plugins every TV gets: apps, the guide, input, media, power, and
 //! tveee's own housekeeping. Vendor plugins are crates of their own.
 
+pub mod about;
 pub mod apps;
 pub mod debloat;
 pub mod diagnose;
